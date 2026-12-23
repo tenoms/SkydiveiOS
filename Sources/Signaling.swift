@@ -1,5 +1,8 @@
 import CoreVideo
 import Foundation
+import os.log
+
+private let skydiveLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "signaling")
 
 enum SkydiveProtocol {
   static let signalingURL = URL(string: "https://chatgpt.com/realtime/sd")!
@@ -123,6 +126,20 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
       "context": buildContext(),
       "input": [Any](),
       "frame_telemetry": true,
+      "history": [
+        "id": UUID().uuidString.lowercased(),
+        "number": 1,
+        "resume": false,
+        "retention_days": 14,
+        "remaining_items": 0,
+      ] as Message,
+      "state_snapshot": [
+        "version": 1,
+        "revision": 0,
+        "next_task_id": 1,
+        "tasks": [Any](),
+        "files": [Any](),
+      ] as Message,
       "computer": [
         "platform": "macos",
         "reasoning_effort": reasoningEffort,
@@ -132,11 +149,15 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
           "symbolic_hotkeys": control ? SkydiveProtocol.defaultSymbolicHotkeys : [],
         ],
         "command_extensions": ["confirm", "hangup"],
-        "drawing": ["supported": ["ink", "annotations.clear"]],
+        "drawing": ["supported": ["canvas", "canvas.list", "ink", "annotations.clear"]],
         "previews": ["label_text"],
         "timing": ["client_action_freshness": true, "client_monotonic": true, "sleep_mode": "relative"],
       ] as Message,
     ]
+    if let dbg = try? JSONSerialization.data(withJSONObject: payload),
+       let s = String(data: dbg, encoding: .utf8) {
+      os_log("[SkydiveiOS] OFFER_SESSION=%{public}@", log: skydiveLog, type: .default, s)
+    }
     let bodyObj: Message = [
       "session": payload,
       "transport": ["type": "webrtc", "sdp": sdp, "dcid": 0, "instant_connect": true],
@@ -215,9 +236,12 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
       self?.rttTimer?.invalidate()
       self?.rttTimer = nil
     }
+    let p = peer
     peer?.delegate = nil
-    peer?.close()
     peer = nil
+    if let p {
+      DispatchQueue.global(qos: .utility).async { p.close() }
+    }
     let cb = onEnd
     onEnd = nil
     DispatchQueue.main.async { cb?(0) }
@@ -290,6 +314,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
 
     switch kind {
     case "session.created":
+      os_log("[SkydiveiOS] SESSION_CREATED=%{public}@", log: skydiveLog, type: .default, String(text.prefix(400)))
       active = true
       if let sid = (event["session"] as? Message)?["id"] as? String ?? sessionID {
         emit("session_info", ["session_id": sid])
@@ -339,6 +364,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
       }
 
     case "error":
+      os_log("[SkydiveiOS] SERVER_ERROR=%{public}@", log: skydiveLog, type: .error, text)
       let msg = ((event["error"] as? Message)?["message"] as? String) ?? (event["message"] as? String) ?? "服务返回错误。"
       emit("reply", ["text": msg])
 

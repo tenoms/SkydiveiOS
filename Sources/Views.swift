@@ -163,9 +163,13 @@ struct ContentView: View {
       Text("本机能力快捷检查").font(.caption.weight(.semibold)).foregroundColor(.secondary)
       HStack(spacing: 8) {
         Button("抓一帧测试") {
-          var dirty = 0
-          let pb = SVCaptureScreenPixelBuffer(360, 780, false, &dirty)
-          session.log("抓屏结果: \(pb != nil ? "OK" : "FAIL") dirty=\(dirty)")
+          DispatchQueue.global(qos: .userInitiated).async {
+            var dirty = 0
+            let pb = SVCaptureScreenPixelBuffer(360, 780, false, &dirty)
+            DispatchQueue.main.async {
+              session.log("抓屏结果: \(pb != nil ? "OK" : "FAIL") dirty=\(dirty)")
+            }
+          }
         }.buttonStyle(.bordered).font(.caption)
         Button("返回桌面") {
           SVPressHome()

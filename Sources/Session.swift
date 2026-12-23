@@ -25,7 +25,7 @@ import UIKit
   @Published var showOverlay: Bool = UserDefaults.standard.object(forKey: "showOverlay") == nil ? true : UserDefaults.standard.bool(forKey: "showOverlay") {
     didSet { UserDefaults.standard.set(showOverlay, forKey: "showOverlay") }
   }
-  @Published var videoFPS: Int = max(1, min(15, UserDefaults.standard.object(forKey: "videoFPS") as? Int ?? 6)) {
+  @Published var videoFPS: Int = max(1, min(15, UserDefaults.standard.object(forKey: "videoFPS") as? Int ?? 4)) {
     didSet { UserDefaults.standard.set(videoFPS, forKey: "videoFPS") }
   }
   @Published var reasoningEffort: String = UserDefaults.standard.string(forKey: "reasoningEffort") ?? "medium" {

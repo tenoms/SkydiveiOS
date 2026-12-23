@@ -92,6 +92,7 @@ static _Atomic uint64_t sLastSyntheticNs = 0;
 // Capture state
 static IOSurfaceRef sCaptureSurface = NULL;
 static int sCaptureW = 0, sCaptureH = 0;
+static int sNativeW = 0, sNativeH = 0;
 static CFIndex sLastDirty = -1;
 static CGColorSpaceRef sColorSpace = NULL;
 static NSLock *sCaptureLock = nil;
@@ -135,6 +136,11 @@ void SVLoadDeviceSPI(void) {
       sDispatchClient = sClientCreate(kCFAllocatorDefault);
     }
     sColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if ([NSThread isMainThread]) {
+      CGSize ns = UIScreen.mainScreen.nativeBounds.size;
+      sNativeW = (int)round(ns.width);
+      sNativeH = (int)round(ns.height);
+    }
   });
 }
 
@@ -324,7 +330,7 @@ CVPixelBufferRef SVCaptureScreenPixelBuffer(NSInteger targetWidth,
                                             NSInteger *outDirtyCount) {
   SVLoadDeviceSPI();
   if (!sCARenderDisplay) return NULL;
-  [sCaptureLock lock];
+  if (![sCaptureLock tryLock]) return NULL;
   @autoreleasepool {
     CFIndex dirty = sCAGetDirtyCount ? sCAGetDirtyCount(NULL) : -1;
     if (outDirtyCount) *outDirtyCount = (NSInteger)dirty;
@@ -332,14 +338,17 @@ CVPixelBufferRef SVCaptureScreenPixelBuffer(NSInteger targetWidth,
       [sCaptureLock unlock];
       return NULL;
     }
-    __block CGSize nativeSize = CGSizeZero;
-    if ([NSThread isMainThread]) {
-      nativeSize = UIScreen.mainScreen.nativeBounds.size;
-    } else {
-      dispatch_sync(dispatch_get_main_queue(), ^{ nativeSize = UIScreen.mainScreen.nativeBounds.size; });
+    int nw = sNativeW, nh = sNativeH;
+    if (nw <= 0 || nh <= 0) {
+      if ([NSThread isMainThread]) {
+        CGSize ns = UIScreen.mainScreen.nativeBounds.size;
+        nw = sNativeW = (int)round(ns.width);
+        nh = sNativeH = (int)round(ns.height);
+      } else {
+        [sCaptureLock unlock];
+        return NULL;
+      }
     }
-    int nw = (int)round(nativeSize.width);
-    int nh = (int)round(nativeSize.height);
     if (nw <= 0 || nh <= 0 || !ensureCaptureSurface(nw, nh)) {
       [sCaptureLock unlock];
       return NULL;
