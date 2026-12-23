@@ -31,7 +31,7 @@ xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library \
     -lsqlite3 \
     -framework UIKit -framework SwiftUI -framework Foundation -framework Security \
     -framework AVFoundation -framework CoreVideo -framework CoreMedia \
-    -framework CoreGraphics -framework CoreImage -framework QuartzCore \
+    -framework CoreGraphics -framework Accelerate -framework QuartzCore \
     -framework IOSurface -framework UniformTypeIdentifiers \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks \
     -Xlinker -dead_strip \

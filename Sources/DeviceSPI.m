@@ -1,14 +1,17 @@
 #import "DeviceSPI.h"
-#import <CoreImage/CoreImage.h>
+#import <Accelerate/Accelerate.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
 
 typedef struct __IOSurface *IOSurfaceRef;
+#define kIOSurfaceLockReadOnly 0x00000001
 extern IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties);
 extern size_t IOSurfaceAlignProperty(CFStringRef property, size_t value);
 extern kern_return_t IOSurfaceLock(IOSurfaceRef buffer, uint32_t options, uint32_t *seed);
 extern kern_return_t IOSurfaceUnlock(IOSurfaceRef buffer, uint32_t options, uint32_t *seed);
+extern size_t IOSurfaceGetBytesPerRow(IOSurfaceRef buffer);
+extern void *IOSurfaceGetBaseAddress(IOSurfaceRef buffer);
 extern const CFStringRef kIOSurfaceWidth;
 extern const CFStringRef kIOSurfaceHeight;
 extern const CFStringRef kIOSurfaceBytesPerElement;
@@ -90,7 +93,6 @@ static _Atomic uint64_t sLastSyntheticNs = 0;
 static IOSurfaceRef sCaptureSurface = NULL;
 static int sCaptureW = 0, sCaptureH = 0;
 static CFIndex sLastDirty = -1;
-static CIContext *sCIContext = nil;
 static CGColorSpaceRef sColorSpace = NULL;
 static NSLock *sCaptureLock = nil;
 
@@ -133,7 +135,6 @@ void SVLoadDeviceSPI(void) {
       sDispatchClient = sClientCreate(kCFAllocatorDefault);
     }
     sColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    sCIContext = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
   });
 }
 
@@ -358,11 +359,23 @@ CVPixelBufferRef SVCaptureScreenPixelBuffer(NSInteger targetWidth,
       [sCaptureLock unlock];
       return NULL;
     }
-    CIImage *src = [[CIImage alloc] initWithIOSurface:sCaptureSurface];
-    CGFloat sx = (CGFloat)tw / (CGFloat)nw;
-    CGFloat sy = (CGFloat)th / (CGFloat)nh;
-    CIImage *scaled = (tw == nw && th == nh) ? src : [src imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
-    [sCIContext render:scaled toCVPixelBuffer:pb bounds:CGRectMake(0, 0, tw, th) colorSpace:sColorSpace];
+    IOSurfaceLock(sCaptureSurface, kIOSurfaceLockReadOnly, NULL);
+    CVPixelBufferLockBaseAddress(pb, 0);
+    void *srcBase = IOSurfaceGetBaseAddress(sCaptureSurface);
+    size_t srcBpr = IOSurfaceGetBytesPerRow(sCaptureSurface);
+    void *dstBase = CVPixelBufferGetBaseAddress(pb);
+    size_t dstBpr = CVPixelBufferGetBytesPerRow(pb);
+    if (srcBase && dstBase) {
+      if (tw == nw && th == nh && srcBpr == dstBpr) {
+        memcpy(dstBase, srcBase, srcBpr * (size_t)nh);
+      } else {
+        vImage_Buffer srcBuf = { .data = srcBase, .height = (vImagePixelCount)nh, .width = (vImagePixelCount)nw, .rowBytes = srcBpr };
+        vImage_Buffer dstBuf = { .data = dstBase, .height = (vImagePixelCount)th, .width = (vImagePixelCount)tw, .rowBytes = dstBpr };
+        vImageScale_ARGB8888(&srcBuf, &dstBuf, NULL, kvImageNoFlags);
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    IOSurfaceUnlock(sCaptureSurface, kIOSurfaceLockReadOnly, NULL);
     [sCaptureLock unlock];
     return pb;
   }
