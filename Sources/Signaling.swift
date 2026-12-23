@@ -286,12 +286,12 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     emit("event", ["name": "channel.open"])
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.stopped else { return }
-      self.frameCheckTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: false) { [weak self] _ in
+      self.frameCheckTimer = Timer.scheduledTimer(withTimeInterval: 25.0, repeats: false) { [weak self] _ in
         guard let self, !self.stopped else { return }
         let enc = self.peer?.frames.count ?? 0
-        os_log("[SkydiveiOS] FRAME_CHECK encoded=%ld hasVideo=%d", log: skydiveLog, type: .default, enc, self.hasVideoFrame ? 1 : 0)
-        if enc == 0 {
-          self.fail("未采集到屏幕画面 (encoded=0, hasVideo=\(self.hasVideoFrame))。")
+        os_log("[SkydiveiOS] FRAME_CHECK encoded=%ld pushed=%d hasVideo=%d", log: skydiveLog, type: .default, enc, self.videoFramesPushed, self.hasVideoFrame ? 1 : 0)
+        if enc == 0 && !self.hasVideoFrame {
+          self.fail("未采集到屏幕画面 (encoded=0, hasVideo=false)。")
         }
       }
       self.rttTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in

@@ -436,10 +436,13 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
 }
 - (id<LKRTCVideoEncoder>)createEncoder:(LKRTCVideoCodecInfo *)info {
   id<LKRTCVideoEncoder> inner = [_inner createEncoder:info];
+  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] CREATE_ENC name=%{public}@ inner=%p", info ? [info valueForKey:@"name"] : @"nil", inner);
   return inner ? [[SDTimedH264Encoder alloc] initWithInner:inner frames:_frames] : nil;
 }
 - (NSArray<LKRTCVideoCodecInfo *> *)supportedCodecs {
-  return _inner ? [_inner supportedCodecs] : @[];
+  NSArray *list = _inner ? [_inner supportedCodecs] : @[];
+  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] SUPPORTED_CODECS count=%lu", (unsigned long)list.count);
+  return list;
 }
 @end
 
@@ -580,6 +583,17 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
   if (avail < needBytes) {
     memset(buf + avail, 0, needBytes - avail);
   }
+  static uint64_t sTickCount = 0;
+  static uint64_t sNonZeroTicks = 0;
+  sTickCount++;
+  int16_t peak = 0;
+  const int16_t *samples = (const int16_t *)buf;
+  for (UInt32 i = 0; i < kFramesPerTick; i++) {
+    int16_t v = samples[i];
+    if (v < 0) v = (v == INT16_MIN) ? INT16_MAX : (int16_t)(-v);
+    if (v > peak) peak = v;
+  }
+  if (peak > 20) sNonZeroTicks++;
 
   AudioUnitRenderActionFlags flags = 0;
   AudioTimeStamp ts;
@@ -601,7 +615,11 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
     ioData->mBuffers[0].mDataByteSize = copyBytes;
     return noErr;
   };
-  deliver(&flags, &ts, 0, kFramesPerTick, NULL, NULL, inputBlock);
+  OSStatus rc = deliver(&flags, &ts, 0, kFramesPerTick, NULL, NULL, inputBlock);
+  if (sTickCount == 1 || sTickCount % 300 == 0) {
+    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] AUDIO_TICK n=%llu nonZero=%llu peak=%d avail=%lu rc=%d",
+           sTickCount, sNonZeroTicks, (int)peak, (unsigned long)avail, (int)rc);
+  }
 }
 @end
 
@@ -728,6 +746,13 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
 }
 
 - (void)setRemoteAnswerSDP:(NSString *)sdp completion:(void (^)(NSError *_Nullable error))completion {
+  NSMutableArray<NSString *> *summary = [NSMutableArray array];
+  for (NSString *line in [sdp componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+    if ([line hasPrefix:@"m="] || [line hasPrefix:@"a=rtpmap:"] || [line hasPrefix:@"a=send"] || [line hasPrefix:@"a=recv"] || [line hasPrefix:@"a=inactive"]) {
+      [summary addObject:line];
+    }
+  }
+  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] REMOTE_SDP=%{public}@", [summary componentsJoinedByString:@" | "]);
   Class sdpCls = NSClassFromString(@"LKRTCSessionDescription");
   LKRTCSessionDescription *desc = [[sdpCls alloc] initWithType:SDSdpTypeAnswer sdp:sdp];
   [_pc setRemoteDescription:desc completionHandler:completion];
@@ -735,6 +760,12 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
 
 - (void)pushPixelBuffer:(CVPixelBufferRef)pixelBuffer timestampNs:(int64_t)timestampNs {
   if (_closed || !_videoSource || !pixelBuffer) return;
+  static uint64_t sPushed = 0;
+  sPushed++;
+  if (sPushed == 1) {
+    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] PUSH_FIRST_PB %zux%zu fmt=0x%x",
+           CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer), CVPixelBufferGetPixelFormatType(pixelBuffer));
+  }
   Class pbCls = NSClassFromString(@"LKRTCCVPixelBuffer");
   Class vfCls = NSClassFromString(@"LKRTCVideoFrame");
   id buf = [[pbCls alloc] initWithPixelBuffer:pixelBuffer];
