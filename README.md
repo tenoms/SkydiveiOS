@@ -21,16 +21,17 @@
 1. 将 `SkydiveiOS.tipa` 隔空投送到手机，**必须使用 TrollStore 安装**（普通侧载不会保留私有 entitlements）。
 2. 打开 **Skydive**，点击左上角 **「导入账号」**，粘贴或从文件导入 Mac 上 `~/.codex/auth.json` 的内容。
 3. 可先点主界面的 **「抓一帧测试 / 返回桌面 / 多任务」** 确认权限生效。
-4. 点 **「开始语音控制」** 或在输入框键入文字任务启动会话；切回桌面或其他 App 后，顶部小胶囊状态栏与屏幕标注仍会浮在最上层，助手可直接操作手机。
+4. 点 **「开始语音控制」** 启动语音会话（iOS 端精简掉了文字任务输入框，但仍保留 `computer.text` 剪贴板粘贴能力供助手向其他 App 输入中文）；切回桌面或其他 App 后，顶部小胶囊状态栏与屏幕标注仍会通过系统级托管窗口浮在最上层，助手可直接操作手机。
 5. 回到 **Skydive** 点 **「停止」** 结束会话。
 
 ## 已在 iOS 16.3.1 实测通过的能力
 
-- `CARenderServerRenderDisplay` + `IOSurface` 前后台无感抓屏（缩放为 `CVPixelBuffer` 零拷贝送入 WebRTC）
-- `IOHIDEventSystemClientDispatchEvent` 全局点击、双击、长按、滑动（`senderID = 0x8000000817319371`）
-- 物理按键（Home、多任务手势、锁屏、音量、回车/退格/Tab/空格）
+- `CARenderServerRenderDisplay` + `IOSurface` + `Accelerate vImage` 前后台无感抓屏（缩放为 `CVPixelBuffer` 送入 WebRTC，连续编码稳定运行）
+- `LiveKitWebRTC` H.264 编码链路：配置 BWE 码率下限、远端 SDP 应用后再推帧，并内置编码停滞自动恢复（重启编码器并强制关键帧）
+- `IOHIDEventSystemClientDispatchEvent` 全局点击、双击、长按、滑动（`senderID = 0x8000000817319371`）与状态化指针动作（`move → click/drag → move → release`）
+- 物理按键（Home、多任务手势、回车/退格/Tab/空格；为避免误触 SOS，`lock` / `volume_up` / `volume_down` 已禁用）
 - 中文文字输入（`UIPasteboard` + `HID ⌘V`）
-- `UIWindow`（`windowLevel = 2000`）全局透明浮窗与标注层
+- 全局穿透悬浮标注层：`SVSystemOverlayWindow` + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听（用户接手时自动跳过过期指令）
 
 ## 注意事项
