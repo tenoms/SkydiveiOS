@@ -4,16 +4,20 @@ import Foundation
 enum SkydiveProtocol {
   static let signalingURL = URL(string: "https://chatgpt.com/realtime/sd")!
   static let stunURL = "stun:stun.l.google.com:19302"
-  static let userAgent = "Skydive/1.0 (iOS) SkydiveEvents/1"
+  static let userAgent = "Skydive/1.0 (macOS) SkydiveEvents/1"
   static let maxContextBytes = 32_768
   static let maxMessageBytes = 64_000
   static let reasoningEfforts: Set<String> = ["none", "low", "medium", "high", "xhigh"]
-  static let terminalCommands: Set<String> = ["computer.sleep", "computer.stop", "computer.hangup"]
+  static let defaultSymbolicHotkeys = ["space_left", "space_right"]
+  static let terminalCommands: Set<String> = ["computer.stop", "computer.hangup"]
   static let knownActions: Set<String> = [
     "computer.click", "computer.move", "computer.drag", "computer.scroll",
-    "computer.text", "computer.press", "computer.hotkey", "computer.symbolic_hotkey",
-    "computer.release", "computer.confirm", "computer.confirm.cancel",
-    "computer.label", "computer.ink", "computer.annotations.clear",
+    "computer.text", "computer.press", "computer.hold", "computer.hotkey",
+    "computer.symbolic_hotkey", "computer.sleep", "computer.wait", "computer.release",
+    "computer.confirm", "computer.confirm.cancel", "computer.label",
+    "computer.ink", "computer.box", "computer.line", "computer.rect",
+    "computer.fill", "computer.polyline", "computer.platter", "computer.circle",
+    "computer.arc", "computer.arrow", "computer.annotations.clear",
   ]
 }
 
@@ -36,7 +40,6 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   private var muted = false
   private var control = true
   private var hasVideoFrame = false
-  private var pendingText: String?
   private var pendingInputID: String?
   private var safetyCheck: String?
   private var sessionID: String?
@@ -50,7 +53,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   private var screen = PhoneScreen()
   private var persistHistory = false
 
-  func launch(screen: PhoneScreen, control: Bool, muted: Bool, instructions: String,
+  func launch(screen: PhoneScreen, control: Bool, instructions: String,
               reasoningEffort: String, persistHistory: Bool) throws {
     guard AuthStore.load() != nil else {
       throw AppError("尚未导入登录态，请在设置中粘贴或导入 ~/.codex/auth.json。")
@@ -63,7 +66,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     }
     self.screen = screen
     self.control = control
-    self.muted = muted
+    self.muted = false
     self.instructions = instructions
     self.reasoningEffort = SkydiveProtocol.reasoningEfforts.contains(reasoningEffort) ? reasoningEffort : "medium"
     self.persistHistory = persistHistory
@@ -95,8 +98,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     ctx += " Map actions to touch gestures: computer.click performs a tap (double tap if count=2, long press if button=right)."
     ctx += " computer.drag performs a finger swipe from start to end. computer.scroll swipes with a finger."
     ctx += " computer.text pastes Unicode/Chinese text via clipboard into the focused input field."
-    ctx += " computer.hotkey with key='home' or 'escape' returns to Home screen; 'app_switcher' opens app switcher."
-    ctx += " Accessibility tree inspect is unavailable on iOS; rely strictly on visual coordinates."
+    ctx += " To return to the Home screen, swipe up from the bottom edge (x=\(w / 2), y=\(h - 10) to y=\(Int(Double(h) * 0.45))). Accessibility inspect is unavailable; rely on visual coordinates."
     if !control {
       ctx += " Read-only screen mode: guide the user using ink annotations and text labels only."
     }
@@ -126,8 +128,8 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
         "reasoning_effort": reasoningEffort,
         "inspect": false,
         "keyboard": [
-          "keys": ["home", "escape", "enter", "backspace", "tab", "space"],
-          "symbolic_hotkeys": control ? ["show_desktop", "mission_control"] : [],
+          "keys": (1...20).map { "f\($0)" } + ["help"],
+          "symbolic_hotkeys": control ? SkydiveProtocol.defaultSymbolicHotkeys : [],
         ],
         "command_extensions": ["confirm", "hangup"],
         "drawing": ["supported": ["ink", "annotations.clear"]],
@@ -191,22 +193,6 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   func setMuted(_ value: Bool) {
     muted = value
     if muted { peer?.clearAudio() }
-  }
-
-  func sendRequest(_ text: String) {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !stopped, !trimmed.isEmpty else { return }
-    pendingText = trimmed
-    flushPendingRequest()
-  }
-
-  private func flushPendingRequest() {
-    guard active, hasVideoFrame, let text = pendingText, let peer, peer.isChannelOpen else { return }
-    let ok = sendEvent("input.text.append", ["text": text])
-    if ok {
-      pendingText = nil
-      emit("submitted", ["text": text])
-    }
   }
 
   func answer(id: String, status: String, code: String? = nil) {
@@ -286,7 +272,6 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
           if let rtt { payload["rtt_ms"] = rtt.doubleValue }
           self.emit("connection", payload)
         }
-        self.flushPendingRequest()
       }
     }
   }
@@ -310,7 +295,6 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
         emit("session_info", ["session_id": sid])
       }
       emit("connected")
-      flushPendingRequest()
 
     case "computer.safety.started":
       safetyCheck = "check"

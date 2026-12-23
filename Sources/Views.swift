@@ -15,7 +15,6 @@ struct ContentView: View {
         VStack(spacing: 14) {
           statusCard
           actionBar
-          promptCard
           if let q = session.confirmText {
             confirmCard(q)
           }
@@ -94,7 +93,7 @@ struct ContentView: View {
     HStack(spacing: 10) {
       if !session.active {
         Button {
-          session.start(text: nil)
+          session.start()
         } label: {
           Label("开始语音控制", systemImage: "mic.fill")
             .font(.headline)
@@ -124,23 +123,6 @@ struct ContentView: View {
         .buttonStyle(.borderedProminent)
       }
     }
-  }
-
-  private var promptCard: some View {
-    HStack(spacing: 8) {
-      TextField(session.active ? "追加指令…" : "输入文字任务并直接启动…", text: $session.draft)
-        .textFieldStyle(.roundedBorder)
-        .submitLabel(.send)
-        .onSubmit { session.sendDraft() }
-      Button {
-        session.sendDraft()
-      } label: {
-        Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
-      }
-      .disabled(session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.auth == nil)
-    }
-    .padding(12)
-    .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemGroupedBackground)))
   }
 
   private func confirmCard(_ text: String) -> some View {

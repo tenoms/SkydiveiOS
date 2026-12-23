@@ -16,7 +16,6 @@ import UIKit
   @Published var frameCount = 0
   @Published var rttMs: Double?
   @Published var connectionStatus = "normal"
-  @Published var draft = ""
   @Published var logs: [String] = []
   @Published var quotaText: String?
 
@@ -93,7 +92,7 @@ import UIKit
     }.resume()
   }
 
-  func start(text: String? = nil) {
+  func start() {
     guard !active else { return }
     guard auth != nil else { failure = "请先在「账号」中粘贴或导入 auth.json。"; return }
     SVLoadDeviceSPI()
@@ -102,14 +101,14 @@ import UIKit
     client = c
     active = true
     ready = false
-    muted = (text != nil)
+    muted = false
     failure = nil
     response = ""
     frameCount = 0
     rttMs = nil
     progress = Activity()
     status = "正在连接…"
-    log("启动会话 \(screen.videoWidth)x\(screen.videoHeight) control=\(controlEnabled) mode=\(text == nil ? "voice" : "text")")
+    log("启动语音会话 \(screen.videoWidth)x\(screen.videoHeight) control=\(controlEnabled)")
 
     let ov = showOverlay ? GlobalOverlay(screen: screen) : nil
     ov?.show()
@@ -132,25 +131,19 @@ import UIKit
       self.stop()
     }
 
-    if text == nil {
-      AVAudioSession.sharedInstance().requestRecordPermission { [weak self] ok in
-        DispatchQueue.main.async {
-          guard let self, self.client === c else { return }
-          if !ok {
-            self.muted = true
-            self.log("麦克风未授权，切换为纯文字模式")
-            self.keepAlive.activatePlaybackOnly()
-          }
-          self.launchPipeline(client: c, screen: screen, pendingText: text)
+    AVAudioSession.sharedInstance().requestRecordPermission { [weak self] ok in
+      DispatchQueue.main.async {
+        guard let self, self.client === c else { return }
+        guard ok else {
+          self.stop(error: "麦克风未授权，请在设置中允许 Skydive 访问麦克风。")
+          return
         }
+        self.launchPipeline(client: c, screen: screen)
       }
-    } else {
-      keepAlive.activatePlaybackOnly()
-      launchPipeline(client: c, screen: screen, pendingText: text)
     }
   }
 
-  private func launchPipeline(client c: SkydiveClient, screen: PhoneScreen, pendingText: String?) {
+  private func launchPipeline(client c: SkydiveClient, screen: PhoneScreen) {
     let cap = ScreenCapture(screen: screen, fps: videoFPS) { [weak c] pb in
       c?.pixelBuffer(pb)
     }
@@ -158,27 +151,11 @@ import UIKit
     cap.start()
 
     do {
-      try c.launch(screen: screen, control: controlEnabled, muted: muted,
+      try c.launch(screen: screen, control: controlEnabled,
                    instructions: instructions, reasoningEffort: reasoningEffort,
                    persistHistory: persistHistory)
-      if let pendingText, !pendingText.isEmpty {
-        c.sendRequest(pendingText)
-      }
     } catch {
       stop(error: (error as? AppError)?.text ?? error.localizedDescription)
-    }
-  }
-
-  func sendDraft() {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return }
-    if !active {
-      draft = ""
-      start(text: text)
-    } else if ready {
-      client?.sendRequest(text)
-      draft = ""
-      log("发送指令：\(text)")
     }
   }
 
@@ -274,11 +251,7 @@ import UIKit
     case "connected":
       ready = true
       log("WebRTC 已连接")
-      if !muted { startMic() }
-      else {
-        status = "已连接（纯文字）"
-        overlay?.updateStatus("已连接", dotColor: .systemGreen)
-      }
+      startMic()
 
     case "connection":
       if let s = msg["status"] as? String { connectionStatus = s }
@@ -321,7 +294,11 @@ import UIKit
         client?.answer(id: id, status: "succeeded")
         return
       }
-      if name.hasPrefix("computer.ink") || name == "computer.label" {
+      if name == "computer.sleep" || name == "computer.wait" {
+        client?.answer(id: id, status: "succeeded")
+        return
+      }
+      if name.hasPrefix("computer.ink") || ["computer.label", "computer.box", "computer.line", "computer.rect", "computer.circle", "computer.arrow", "computer.arc", "computer.polyline", "computer.platter", "computer.fill"].contains(name) {
         let ok = overlay?.applyAnnotation(cmd, id: id, preview: false) ?? false
         client?.answer(id: id, status: ok ? "succeeded" : "failed")
         if ok { progress.observe(cmd) }
