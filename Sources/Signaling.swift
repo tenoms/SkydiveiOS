@@ -43,6 +43,8 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   private var muted = false
   private var control = true
   private var hasVideoFrame = false
+  private var videoFramesPushed = 0
+  private var audioChunksPushed = 0
   private var pendingInputID: String?
   private var safetyCheck: String?
   private var sessionID: String?
@@ -202,12 +204,14 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   func pixelBuffer(_ buffer: CVPixelBuffer) {
     guard !stopped, let peer else { return }
     hasVideoFrame = true
+    videoFramesPushed += 1
     let tsNs = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
     peer.push(buffer, timestampNs: tsNs)
   }
 
   func audio(_ pcm: Data) {
     guard !stopped, !muted else { return }
+    audioChunksPushed += 1
     peer?.pushAudioPCM(pcm)
   }
 
@@ -279,14 +283,20 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     emit("event", ["name": "channel.open"])
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.stopped else { return }
-      self.frameCheckTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: false) { [weak self] _ in
+      self.frameCheckTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: false) { [weak self] _ in
         guard let self, !self.stopped else { return }
-        if (self.peer?.frames.count ?? 0) == 0 {
-          self.fail("未采集到屏幕画面，请确认已用 TrollStore 安装且权限完整。")
+        let enc = self.peer?.frames.count ?? 0
+        os_log("[SkydiveiOS] FRAME_CHECK encoded=%ld hasVideo=%d", log: skydiveLog, type: .default, enc, self.hasVideoFrame ? 1 : 0)
+        if enc == 0 {
+          self.fail("未采集到屏幕画面 (encoded=0, hasVideo=\(self.hasVideoFrame))。")
         }
       }
       self.rttTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
         guard let self, !self.stopped, let peer = self.peer else { return }
+        let pushedAudio = self.audioChunksPushed
+        let pushedVideo = self.videoFramesPushed
+        os_log("[SkydiveiOS] TICK videoPushed=%d encoded=%ld audioChunks=%d active=%d", log: skydiveLog, type: .default,
+               pushedVideo, peer.frames.count, pushedAudio, self.active ? 1 : 0)
         peer.pollRTT { [weak self] rtt in
           guard let self, !self.stopped else { return }
           if let v = rtt?.doubleValue, v > 450 { self.rttBad += 1; self.rttGood = 0 }
@@ -303,6 +313,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   func webrtcDidCloseDataChannel() { if !stopped { stop() } }
 
   func webrtcDidChangeConnectionState(_ state: Int) {
+    os_log("[SkydiveiOS] CONN_STATE=%ld", log: skydiveLog, type: .default, state)
     if state == 4 && !stopped { fail("实时连接已断开。") }
     else if state == 5 && !stopped { stop() }
   }
@@ -311,6 +322,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     guard !stopped, let data = text.data(using: .utf8),
           let event = try? JSONSerialization.jsonObject(with: data) as? Message,
           let kind = event["type"] as? String else { return }
+    os_log("[SkydiveiOS] DC_RECV type=%{public}@ body=%{public}@", log: skydiveLog, type: .default, kind, String(text.prefix(240)))
 
     switch kind {
     case "session.created":

@@ -180,11 +180,17 @@ import UIKit
     do {
       try keepAlive.activatePlayAndRecord()
       let v = VoiceInput()
+      var lastMicLog = 0.0
       try v.start { [weak self, weak v] data, power in
         DispatchQueue.main.async {
           guard let self, let v, self.voice === v else { return }
           self.client?.audio(data)
           self.level = max(power, self.level * 0.85)
+          let now = ProcessInfo.processInfo.systemUptime
+          if now - lastMicLog > 3.0 {
+            lastMicLog = now
+            self.log(String(format: "麦克风运行中 level=%.2f", power))
+          }
         }
       }
       voice = v

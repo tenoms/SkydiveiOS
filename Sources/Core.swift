@@ -19,8 +19,8 @@ struct PhoneScreen {
     self.bounds = b
     let longest = max(b.width, b.height, 1)
     let scale = min(1.0, maxLongEdge / longest)
-    self.videoWidth = max(2, Int((b.width * scale) / 2) * 2)
-    self.videoHeight = max(2, Int((b.height * scale) / 2) * 2)
+    self.videoWidth = max(16, Int((b.width * scale) / 16) * 16)
+    self.videoHeight = max(16, Int((b.height * scale) / 16) * 16)
   }
 
   func normalizedPoint(x: Double, y: Double) -> (nx: Double, ny: Double) {

@@ -1,6 +1,9 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+import os.log
+
+private let mediaLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "media")
 
 final class ScreenCapture {
   private let queue = DispatchQueue(label: "io.github.tenoms.skydive-ios.capture", qos: .userInitiated)
@@ -10,6 +13,8 @@ final class ScreenCapture {
   private let onPixelBuffer: (CVPixelBuffer) -> Void
   private var stopped = false
   private var lastEmitNs: UInt64 = 0
+  private var emitted = 0
+  private var missed = 0
 
   init(screen: PhoneScreen, fps: Int = 6, onPixelBuffer: @escaping (CVPixelBuffer) -> Void) {
     self.screen = screen
@@ -29,7 +34,18 @@ final class ScreenCapture {
       var dirty: Int = -1
       if let pb = SVCaptureScreenPixelBuffer(self.screen.videoWidth, self.screen.videoHeight, !forceEmit, &dirty) {
         self.lastEmitNs = nowNs
+        self.emitted += 1
+        if self.emitted == 1 || self.emitted % 20 == 0 {
+          os_log("[SkydiveiOS] CAPTURE emitted=%d missed=%d dirty=%d size=%dx%d", log: mediaLog, type: .default,
+                 self.emitted, self.missed, dirty, self.screen.videoWidth, self.screen.videoHeight)
+        }
         self.onPixelBuffer(pb)
+      } else {
+        self.missed += 1
+        if self.missed == 1 || self.missed % 20 == 0 {
+          os_log("[SkydiveiOS] CAPTURE_SKIP emitted=%d missed=%d dirty=%d", log: mediaLog, type: .default,
+                 self.emitted, self.missed, dirty)
+        }
       }
     }
     timer = t
