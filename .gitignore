@@ -1,0 +1,11 @@
+.build/
+*.tipa
+*.ipa
+*.app/
+*.xcframework/
+*.dSYM/
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
