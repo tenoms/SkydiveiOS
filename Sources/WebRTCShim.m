@@ -2,6 +2,7 @@
 #import <dlfcn.h>
 #import <mach/mach_time.h>
 #import <objc/runtime.h>
+#import <os/log.h>
 
 // MARK: - Timing helpers (STIME v3, matching skydive/frame_timing.py byte-for-byte)
 
@@ -350,6 +351,9 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
 @implementation SDTimedH264Encoder {
   id<LKRTCVideoEncoder> _inner;
   SDFrameIndex *_frames;
+  LKRTCVideoEncoderSettings *_lastSettings;
+  int _lastCores;
+  int _encodeErrCount;
 }
 - (instancetype)initWithInner:(id<LKRTCVideoEncoder>)inner frames:(SDFrameIndex *)frames {
   if ((self = [super init])) {
@@ -373,11 +377,30 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
   }];
 }
 - (NSInteger)startEncodeWithSettings:(LKRTCVideoEncoderSettings *)settings numberOfCores:(int)numberOfCores {
-  return [_inner startEncodeWithSettings:settings numberOfCores:numberOfCores];
+  _lastSettings = settings;
+  _lastCores = numberOfCores;
+  _encodeErrCount = 0;
+  NSInteger rc = [_inner startEncodeWithSettings:settings numberOfCores:numberOfCores];
+  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_START rc=%ld impl=%{public}@", (long)rc, [_inner implementationName]);
+  return rc;
 }
 - (NSInteger)releaseEncoder { return [_inner releaseEncoder]; }
 - (NSInteger)encode:(id)frame codecSpecificInfo:(id<LKRTCCodecSpecificInfo>)info frameTypes:(NSArray<NSNumber *> *)frameTypes {
-  return [_inner encode:frame codecSpecificInfo:info frameTypes:frameTypes];
+  NSInteger rc = [_inner encode:frame codecSpecificInfo:info frameTypes:frameTypes];
+  if (rc != 0) {
+    _encodeErrCount++;
+    if (_encodeErrCount == 1 || _encodeErrCount % 15 == 0) {
+      os_log_error(OS_LOG_DEFAULT, "[SkydiveiOS] H264_ENCODE_ERR rc=%ld count=%d", (long)rc, _encodeErrCount);
+    }
+    if (_lastSettings && _encodeErrCount % 8 == 0) {
+      [_inner releaseEncoder];
+      NSInteger rrc = [_inner startEncodeWithSettings:_lastSettings numberOfCores:_lastCores];
+      os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_RESTART rc=%ld", (long)rrc);
+    }
+  } else if (_encodeErrCount > 0) {
+    _encodeErrCount = 0;
+  }
+  return rc;
 }
 - (int)setBitrate:(uint32_t)bitrateKbit framerate:(uint32_t)framerate {
   return [_inner setBitrate:bitrateKbit framerate:framerate];
@@ -494,6 +517,7 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
 - (BOOL)startRecording {
   if (_recording) return YES;
   _recording = YES;
+  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] AUDIO_DEV_START delegate=%p", _delegate);
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
   dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, 1 * NSEC_PER_MSEC);
   __weak SDCustomAudioDevice *weakSelf = self;

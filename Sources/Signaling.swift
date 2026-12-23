@@ -45,6 +45,8 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   private var hasVideoFrame = false
   private var videoFramesPushed = 0
   private var audioChunksPushed = 0
+  private var peakMicLevel = 0.0
+  private var memoryRevision = 0
   private var pendingInputID: String?
   private var safetyCheck: String?
   private var sessionID: String?
@@ -209,9 +211,10 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     peer.push(buffer, timestampNs: tsNs)
   }
 
-  func audio(_ pcm: Data) {
+  func audio(_ pcm: Data, level: Double = 0.0) {
     guard !stopped, !muted else { return }
     audioChunksPushed += 1
+    if level > peakMicLevel { peakMicLevel = level }
     peer?.pushAudioPCM(pcm)
   }
 
@@ -295,8 +298,10 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
         guard let self, !self.stopped, let peer = self.peer else { return }
         let pushedAudio = self.audioChunksPushed
         let pushedVideo = self.videoFramesPushed
-        os_log("[SkydiveiOS] TICK videoPushed=%d encoded=%ld audioChunks=%d active=%d", log: skydiveLog, type: .default,
-               pushedVideo, peer.frames.count, pushedAudio, self.active ? 1 : 0)
+        let peak = self.peakMicLevel
+        self.peakMicLevel = 0.0
+        os_log("[SkydiveiOS] TICK videoPushed=%d encoded=%ld audioChunks=%d peakMic=%.3f active=%d", log: skydiveLog, type: .default,
+               pushedVideo, peer.frames.count, pushedAudio, peak, self.active ? 1 : 0)
         peer.pollRTT { [weak self] rtt in
           guard let self, !self.stopped else { return }
           if let v = rtt?.doubleValue, v > 450 { self.rttBad += 1; self.rttGood = 0 }
@@ -332,6 +337,55 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
         emit("session_info", ["session_id": sid])
       }
       emit("connected")
+
+    case "memory.update":
+      if let update = event["update"] as? Message,
+         let uid = update["update_id"] as? String, !uid.isEmpty {
+        if let tasks = update["upsert_tasks"] as? [Message] {
+          for t in tasks {
+            if let tid = (t["id"] as? NSNumber)?.intValue {
+              let title = t["title"] as? String ?? ""
+              let state = t["state"] as? String ?? "active"
+              let hidden = t["hidden"] as? Bool ?? false
+              if persistHistory {
+                store?.saveTask(id: tid, title: title, state: state, hidden: hidden)
+              }
+              if state == "active" && !hidden && !title.isEmpty {
+                emit("activity", ["title": title, "active": true])
+              }
+            }
+          }
+        }
+        if let rev = (update["base_revision"] as? NSNumber)?.intValue {
+          memoryRevision = max(memoryRevision, rev + 1)
+          if persistHistory { store?.setRevision(memoryRevision) }
+        }
+        let ok = sendEvent("memory.updated", [
+          "update_id": uid,
+          "outcome": "committed",
+          "revision": memoryRevision,
+        ])
+        os_log("[SkydiveiOS] MEMORY_ACK uid=%{public}@ rev=%d ok=%d", log: skydiveLog, type: .default, uid, memoryRevision, ok ? 1 : 0)
+      }
+
+    case "memory.history.request":
+      let rev = (event["origin_revision"] as? NSNumber)?.intValue ?? 0
+      let page = (event["page_index"] as? NSNumber)?.intValue ?? 0
+      _ = sendEvent("memory.history.page", [
+        "origin_revision": rev,
+        "page_index": page,
+        "chunk_index": 0,
+        "chunk_count": 1,
+        "data": "",
+      ])
+
+    case "memory.attachment.request":
+      if let tid = event["transfer_id"] as? String, let aid = event["attachment_id"] as? String {
+        _ = sendEvent("memory.attachment.unavailable", [
+          "transfer_id": tid,
+          "attachment_id": aid,
+        ])
+      }
 
     case "computer.safety.started":
       safetyCheck = "check"
@@ -370,7 +424,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     case "computer.commands":
       handleBatch(event)
 
-    case "response.output_text.done", "response.audio_transcript.done":
+    case "response.output_text.done", "response.audio_transcript.done", "conversation.item.input_audio_transcription.completed":
       if let txt = event["text"] as? String ?? event["transcript"] as? String, !txt.isEmpty {
         emit("reply", ["text": txt])
       }

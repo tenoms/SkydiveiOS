@@ -184,7 +184,7 @@ import UIKit
       try v.start { [weak self, weak v] data, power in
         DispatchQueue.main.async {
           guard let self, let v, self.voice === v else { return }
-          self.client?.audio(data)
+          self.client?.audio(data, level: power)
           self.level = max(power, self.level * 0.85)
           let now = ProcessInfo.processInfo.systemUptime
           if now - lastMicLog > 3.0 {
