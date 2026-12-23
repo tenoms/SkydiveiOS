@@ -164,9 +164,10 @@ import UIKit
       if joined.contains("mission_control") || joined.contains("switcher") || joined.contains("app_switcher") {
         SVOpenAppSwitcher(); return true
       }
-      if joined.contains("lock") { SVPressLock(); return true }
-      if joined.contains("volume_up") { SVPressVolume(true); return true }
-      if joined.contains("volume_down") { SVPressVolume(false); return true }
+      if joined.contains("lock") || joined.contains("volume_up") || joined.contains("volume_down") {
+        // Safety guard: never trigger Lock/Volume hardware keys that can invoke SOS.
+        return false
+      }
       if (keys.contains("command") || keys.contains("cmd") || keys.contains("meta")) && keys.contains("v") {
         SVSendPasteShortcut(); return true
       }

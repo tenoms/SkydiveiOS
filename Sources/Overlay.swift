@@ -125,26 +125,19 @@ import UIKit
 }
 
 private final class AnnotationCanvasView: UIView {
-  private struct Item {
-    let id: String
-    let path: UIBezierPath?
-    let stroke: UIColor
-    let fill: UIColor?
-    let text: String?
-    let origin: CGPoint?
-    let fontSize: CGFloat
-    let preview: Bool
-  }
-
-  private var items: [String: Item] = [:]
+  private var layerMap: [String: CALayer] = [:]
+  private var viewMap: [String: UIView] = [:]
 
   func clear() {
-    items.removeAll()
-    setNeedsDisplay()
+    layerMap.values.forEach { $0.removeFromSuperlayer() }
+    layerMap.removeAll()
+    viewMap.values.forEach { $0.removeFromSuperview() }
+    viewMap.removeAll()
   }
 
   func discard(_ id: String) {
-    if items.removeValue(forKey: id) != nil { setNeedsDisplay() }
+    layerMap.removeValue(forKey: id)?.removeFromSuperlayer()
+    viewMap.removeValue(forKey: id)?.removeFromSuperview()
   }
 
   func apply(_ cmd: Message, id: String, screen: PhoneScreen, preview: Bool) -> Bool {
@@ -154,85 +147,89 @@ private final class AnnotationCanvasView: UIView {
       return true
     }
     let color = parseColor(cmd["color"] as? String ?? cmd["stroke_color"] as? String ?? cmd["stroke"] as? String) ?? .systemRed
-    let lineWidth = CGFloat(max(1.5, min(14, cmd.num("width") ?? cmd.num("stroke_width") ?? cmd.num("thickness") ?? 3.5)))
+    let lineWidth = CGFloat(max(2.0, min(16, cmd.num("width") ?? cmd.num("stroke_width") ?? cmd.num("thickness") ?? cmd.num("size") ?? 4.0)))
     let drawID = (cmd["drawing_id"] as? String) ?? id
     let tool = (cmd["shape"] as? String ?? cmd["tool"] as? String ?? "pen").lowercased()
 
+    // Remove previous version of same drawing_id (preview -> ready replacement).
+    discard(drawID)
+
     if type == "computer.label" || tool == "text" || tool == "text1" || cmd["text"] != nil {
       guard let text = cmd["text"] as? String, !text.isEmpty else { return false }
-      let pt = extractPoint(cmd, screen: screen) ?? CGPoint(x: bounds.midX - 40, y: 120)
-      let fsize = CGFloat(max(12, min(32, cmd.num("font_size") ?? cmd.num("size") ?? 16)))
-      items[drawID] = Item(id: drawID, path: nil, stroke: color, fill: nil, text: text, origin: pt, fontSize: fsize, preview: preview)
-      setNeedsDisplay()
+      let pt = extractPoint(cmd, screen: screen) ?? extractPoints(cmd, screen: screen).first ?? CGPoint(x: 20, y: 100)
+      let fsize = CGFloat(max(12, min(26, cmd.num("font_size") ?? cmd.num("size") ?? 16)))
+
+      let label = UILabel()
+      label.text = text
+      label.font = .systemFont(ofSize: fsize, weight: .semibold)
+      label.numberOfLines = 0
+      label.lineBreakMode = .byWordWrapping
+      // Ensure contrast: white text uses dark translucent pill; colored text uses dark pill with matching border.
+      let isWhite = (color == .white)
+      label.textColor = isWhite ? .white : .white
+      let box = UIView()
+      box.backgroundColor = isWhite
+        ? UIColor(red: 0.08, green: 0.11, blue: 0.18, alpha: preview ? 0.65 : 0.88)
+        : color.withAlphaComponent(preview ? 0.65 : 0.90)
+      box.layer.cornerRadius = 10
+      box.layer.borderWidth = 1
+      box.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+      box.isUserInteractionEnabled = false
+
+      let maxW = max(120, bounds.width - 32)
+      let measured = label.sizeThatFits(CGSize(width: maxW - 20, height: 300))
+      let w = min(maxW, measured.width + 20)
+      let h = measured.height + 12
+      let x = max(12, min(bounds.width - w - 12, pt.x))
+      let y = max(92, min(bounds.height - h - 24, pt.y))
+      box.frame = CGRect(x: x, y: y, width: w, height: h)
+      label.frame = CGRect(x: 10, y: 6, width: w - 20, height: h - 12)
+      box.addSubview(label)
+      addSubview(box)
+      viewMap[drawID] = box
       return true
     }
 
+    var bezier: UIBezierPath?
     if tool == "circle" || type == "computer.circle" {
       if let center = extractPoint(cmd, screen: screen, keys: ["center", "point", "origin"]),
          let r = cmd.num("radius") {
         let rx = CGFloat(r) * (bounds.width / CGFloat(max(1, screen.videoWidth)))
-        let rect = CGRect(x: center.x - rx, y: center.y - rx, width: rx * 2, height: rx * 2)
-        let path = UIBezierPath(ovalIn: rect); path.lineWidth = lineWidth
-        items[drawID] = Item(id: drawID, path: path, stroke: color, fill: nil, text: nil, origin: nil, fontSize: 15, preview: preview)
-        setNeedsDisplay(); return true
+        bezier = UIBezierPath(ovalIn: CGRect(x: center.x - rx, y: center.y - rx, width: rx * 2, height: rx * 2))
+      }
+    }
+    if bezier == nil {
+      let pts = extractPoints(cmd, screen: screen)
+      if pts.count >= 2 {
+        let p = UIBezierPath()
+        if tool == "circle" || tool == "oval" || tool == "ellipse" || type == "computer.circle" {
+          p.append(UIBezierPath(ovalIn: rectFrom(pts[0], pts.last!)))
+        } else if tool == "rect" || tool == "rectangle" || tool == "box" || type == "computer.rect" || type == "computer.box" {
+          p.append(UIBezierPath(roundedRect: rectFrom(pts[0], pts.last!), cornerRadius: 8))
+        } else {
+          p.move(to: pts[0])
+          for q in pts.dropFirst() { p.addLine(to: q) }
+        }
+        bezier = p
+      } else if let x = cmd.num("x"), let y = cmd.num("y"),
+                let w = cmd.num("width") ?? cmd.num("w"), let h = cmd.num("height") ?? cmd.num("h") {
+        let tl = screen.screenPoint(x: x, y: y)
+        let br = screen.screenPoint(x: x + w, y: y + h)
+        bezier = UIBezierPath(roundedRect: rectFrom(tl, br), cornerRadius: 8)
       }
     }
 
-    let pts = extractPoints(cmd, screen: screen)
-    if pts.count >= 2 {
-      let path = UIBezierPath()
-      path.lineWidth = lineWidth
-      path.lineCapStyle = .round
-      path.lineJoinStyle = .round
-      if tool == "circle" || tool == "oval" || tool == "ellipse" || type == "computer.circle" {
-        let rect = rectFrom(pts[0], pts.last!)
-        path.append(UIBezierPath(ovalIn: rect))
-      } else if tool == "rect" || tool == "rectangle" || tool == "box" || type == "computer.rect" || type == "computer.box" {
-        let rect = rectFrom(pts[0], pts.last!)
-        path.append(UIBezierPath(roundedRect: rect, cornerRadius: 8))
-      } else {
-        path.move(to: pts[0])
-        for p in pts.dropFirst() { path.addLine(to: p) }
-      }
-      items[drawID] = Item(id: drawID, path: path, stroke: color, fill: nil, text: nil, origin: nil, fontSize: 15, preview: preview)
-      setNeedsDisplay()
-      return true
-    }
-
-    if let x = cmd.num("x"), let y = cmd.num("y"), let w = cmd.num("width") ?? cmd.num("w"), let h = cmd.num("height") ?? cmd.num("h") {
-      let tl = screen.screenPoint(x: x, y: y)
-      let br = screen.screenPoint(x: x + w, y: y + h)
-      let path = UIBezierPath(roundedRect: rectFrom(tl, br), cornerRadius: 8)
-      path.lineWidth = lineWidth
-      items[drawID] = Item(id: drawID, path: path, stroke: color, fill: nil, text: nil, origin: nil, fontSize: 15, preview: preview)
-      setNeedsDisplay()
-      return true
-    }
-    return false
-  }
-
-  override func draw(_ rect: CGRect) {
-    for item in items.values {
-      if let path = item.path {
-        item.stroke.withAlphaComponent(item.preview ? 0.65 : 0.95).setStroke()
-        path.stroke()
-      }
-      if let text = item.text, let origin = item.origin {
-        let attrs: [NSAttributedString.Key: Any] = [
-          .font: UIFont.systemFont(ofSize: item.fontSize, weight: .bold),
-          .foregroundColor: UIColor.white,
-        ]
-        let s = (text as NSString).size(withAttributes: attrs)
-        let padX: CGFloat = 10, padY: CGFloat = 5
-        let x = max(8, min(bounds.width - s.width - padX * 2 - 8, origin.x))
-        let y = max(50, min(bounds.height - s.height - padY * 2 - 8, origin.y))
-        let bgRect = CGRect(x: x, y: y, width: s.width + padX * 2, height: s.height + padY * 2)
-        let bg = UIBezierPath(roundedRect: bgRect, cornerRadius: 8)
-        item.stroke.withAlphaComponent(item.preview ? 0.65 : 0.9).setFill()
-        bg.fill()
-        (text as NSString).draw(at: CGPoint(x: x + padX, y: y + padY), withAttributes: attrs)
-      }
-    }
+    guard let path = bezier else { return false }
+    let shapeLayer = CAShapeLayer()
+    shapeLayer.path = path.cgPath
+    shapeLayer.strokeColor = color.withAlphaComponent(preview ? 0.65 : 0.96).cgColor
+    shapeLayer.fillColor = UIColor.clear.cgColor
+    shapeLayer.lineWidth = lineWidth
+    shapeLayer.lineCap = .round
+    shapeLayer.lineJoin = .round
+    layer.addSublayer(shapeLayer)
+    layerMap[drawID] = shapeLayer
+    return true
   }
 
   private func rectFrom(_ a: CGPoint, _ b: CGPoint) -> CGRect {
