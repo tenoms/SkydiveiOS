@@ -77,8 +77,33 @@ struct Activity: Equatable {
 
 extension Message {
   func num(_ key: String) -> Double? {
-    if let n = self[key] as? NSNumber { return n.doubleValue }
-    if let s = self[key] as? String { return Double(s) }
+    guard let raw = self[key] else { return nil }
+    return Self.decodeNumber(raw)
+  }
+
+  static func decodeNumber(_ raw: Any) -> Double? {
+    if let n = raw as? NSNumber { return n.doubleValue }
+    if let s = raw as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    if let d = raw as? [String: Any] {
+      if let abs = d["absolute"] { return decodeNumber(abs) }
+      if let rel = d["relative"] { return decodeNumber(rel) }
+    }
+    return nil
+  }
+
+  static func decodePoint(_ raw: Any) -> (Double, Double)? {
+    if let d = raw as? [String: Any], let x = d["x"].flatMap(decodeNumber), let y = d["y"].flatMap(decodeNumber) {
+      return (x, y)
+    }
+    if let a = raw as? [Any], a.count >= 2, let x = decodeNumber(a[0]), let y = decodeNumber(a[1]) {
+      return (x, y)
+    }
+    if let s = raw as? String {
+      let parts = s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      if parts.count >= 2, let x = Double(parts[0]), let y = Double(parts[1]) {
+        return (x, y)
+      }
+    }
     return nil
   }
 }

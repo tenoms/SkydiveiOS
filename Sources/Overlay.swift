@@ -242,11 +242,7 @@ private final class AnnotationCanvasView: UIView {
   private func extractPoint(_ cmd: Message, screen: PhoneScreen, keys: [String] = ["origin", "point", "center"]) -> CGPoint? {
     if let x = cmd.num("x"), let y = cmd.num("y") { return screen.screenPoint(x: x, y: y) }
     for key in keys {
-      if let d = cmd[key] as? Message, let x = d.num("x"), let y = d.num("y") { return screen.screenPoint(x: x, y: y) }
-      if let arr = cmd[key] as? [Any], arr.count >= 2,
-         let x = (arr[0] as? NSNumber)?.doubleValue, let y = (arr[1] as? NSNumber)?.doubleValue {
-        return screen.screenPoint(x: x, y: y)
-      }
+      if let raw = cmd[key], let p = Message.decodePoint(raw) { return screen.screenPoint(x: p.0, y: p.1) }
     }
     return nil
   }
@@ -254,12 +250,7 @@ private final class AnnotationCanvasView: UIView {
   private func extractPoints(_ cmd: Message, screen: PhoneScreen) -> [CGPoint] {
     if let raw = cmd["points"] as? [Any] {
       return raw.compactMap { e in
-        if let d = e as? Message, let x = d.num("x"), let y = d.num("y") { return screen.screenPoint(x: x, y: y) }
-        if let a = e as? [Any], a.count >= 2,
-           let x = (a[0] as? NSNumber)?.doubleValue, let y = (a[1] as? NSNumber)?.doubleValue {
-          return screen.screenPoint(x: x, y: y)
-        }
-        return nil
+        Message.decodePoint(e).map { screen.screenPoint(x: $0.0, y: $0.1) }
       }
     }
     if let a = extractPoint(cmd, screen: screen, keys: ["start", "from"]),

@@ -202,6 +202,10 @@ static void sendTouchPhase(double nx, double ny, SVTouchPhase phase) {
   CFRelease(parent);
 }
 
+void SVTouchDownNormalized(double nx, double ny) { sendTouchPhase(nx, ny, SVPhaseDown); }
+void SVTouchMoveNormalized(double nx, double ny) { sendTouchPhase(nx, ny, SVPhaseMove); }
+void SVTouchUpNormalized(double nx, double ny) { sendTouchPhase(nx, ny, SVPhaseUp); }
+
 void SVTapNormalized(double nx, double ny, double holdSeconds) {
   sendTouchPhase(nx, ny, SVPhaseDown);
   double delay = fmax(0.04, fmin(0.4, holdSeconds));

@@ -15,6 +15,9 @@ FOUNDATION_EXPORT void SVTapNormalized(double nx, double ny, double holdSeconds)
 FOUNDATION_EXPORT void SVDoubleTapNormalized(double nx, double ny);
 FOUNDATION_EXPORT void SVLongPressNormalized(double nx, double ny, double durationSeconds);
 FOUNDATION_EXPORT void SVSwipeNormalized(double x1, double y1, double x2, double y2, double durationSeconds);
+FOUNDATION_EXPORT void SVTouchDownNormalized(double nx, double ny);
+FOUNDATION_EXPORT void SVTouchMoveNormalized(double nx, double ny);
+FOUNDATION_EXPORT void SVTouchUpNormalized(double nx, double ny);
 
 /// Hardware & keyboard shortcuts.
 FOUNDATION_EXPORT void SVPressHome(void);

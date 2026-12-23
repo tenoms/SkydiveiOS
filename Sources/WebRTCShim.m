@@ -392,7 +392,7 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
     if (_encodeErrCount == 1 || _encodeErrCount % 15 == 0) {
       os_log_error(OS_LOG_DEFAULT, "[SkydiveiOS] H264_ENCODE_ERR rc=%ld count=%d", (long)rc, _encodeErrCount);
     }
-    if (_lastSettings && _encodeErrCount % 8 == 0) {
+    if (_lastSettings && _encodeErrCount % 3 == 0) {
       [_inner releaseEncoder];
       NSInteger rrc = [_inner startEncodeWithSettings:_lastSettings numberOfCores:_lastCores];
       os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_RESTART rc=%ld", (long)rrc);
