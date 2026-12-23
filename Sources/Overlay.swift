@@ -1,4 +1,7 @@
 import UIKit
+import os.log
+
+private let ovLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "overlay")
 
 @MainActor final class GlobalOverlay {
   private var window: UIWindow?
@@ -18,20 +21,29 @@ import UIKit
     w.windowLevel = UIWindow.Level(rawValue: 2000)
     w.isUserInteractionEnabled = false
     w.backgroundColor = .clear
+    let vc = UIViewController()
+    vc.view.backgroundColor = .clear
+    vc.view.isUserInteractionEnabled = false
+    w.rootViewController = vc
+    let sel = NSSelectorFromString("_setSecure:")
+    if w.responds(to: sel) {
+      let fn = unsafeBitCast(w.method(for: sel), to: (@convention(c) (AnyObject, Selector, Bool) -> Void).self)
+      fn(w, sel, true)
+    }
 
     let c = AnnotationCanvasView(frame: w.bounds)
     c.backgroundColor = .clear
     c.isUserInteractionEnabled = false
     c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    w.addSubview(c)
+    vc.view.addSubview(c)
     canvas = c
 
     // Compact non-blocking status pill tucked cleanly below Dynamic Island / notch.
     let pill = UIView()
-    pill.backgroundColor = UIColor(red: 0.08, green: 0.11, blue: 0.18, alpha: 0.86)
+    pill.backgroundColor = UIColor(red: 0.08, green: 0.11, blue: 0.18, alpha: 0.88)
     pill.layer.cornerRadius = 14
     pill.layer.borderWidth = 0.8
-    pill.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+    pill.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
     pill.isUserInteractionEnabled = false
 
     let dot = UIView(frame: CGRect(x: 10, y: 11, width: 6, height: 6))
@@ -48,11 +60,11 @@ import UIKit
     label.translatesAutoresizingMaskIntoConstraints = false
     pill.addSubview(label)
     pill.translatesAutoresizingMaskIntoConstraints = false
-    w.addSubview(pill)
+    vc.view.addSubview(pill)
 
     NSLayoutConstraint.activate([
-      pill.topAnchor.constraint(equalTo: w.topAnchor, constant: 60),
-      pill.centerXAnchor.constraint(equalTo: w.centerXAnchor),
+      pill.topAnchor.constraint(equalTo: vc.view.topAnchor, constant: 60),
+      pill.centerXAnchor.constraint(equalTo: vc.view.centerXAnchor),
       pill.heightAnchor.constraint(equalToConstant: 28),
       pill.widthAnchor.constraint(lessThanOrEqualToConstant: w.bounds.width - 40),
       label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 22),
@@ -64,6 +76,7 @@ import UIKit
     pillContainer = pill
     w.isHidden = false
     window = w
+    os_log("[SkydiveiOS] OVERLAY_SHOW frame=%{public}@", log: ovLog, type: .default, NSCoder.string(for: w.frame))
   }
 
   func updateStatus(_ text: String, dotColor: UIColor = .systemCyan) {
@@ -229,6 +242,8 @@ private final class AnnotationCanvasView: UIView {
     shapeLayer.lineJoin = .round
     layer.addSublayer(shapeLayer)
     layerMap[drawID] = shapeLayer
+    os_log("[SkydiveiOS] OVERLAY_SHAPE id=%{public}@ tool=%{public}@ preview=%d bounds=%{public}@",
+           log: ovLog, type: .default, drawID, tool, preview ? 1 : 0, NSCoder.string(for: path.bounds))
     return true
   }
 

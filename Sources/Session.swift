@@ -306,8 +306,12 @@ import UIKit
         return
       }
       if name.hasPrefix("computer.ink") || ["computer.label", "computer.box", "computer.line", "computer.rect", "computer.circle", "computer.arrow", "computer.arc", "computer.polyline", "computer.platter", "computer.fill"].contains(name) {
+        if let text = cmd["text"] as? String, !text.isEmpty {
+          response = text
+          log("标注文字：\(text)")
+        }
         let ok = overlay?.applyAnnotation(cmd, id: id, preview: false) ?? false
-        client?.answer(id: id, status: ok ? "succeeded" : "failed")
+        client?.answer(id: id, status: ok ? "succeeded" : "failed", code: ok ? nil : "invalid_command")
         if ok { progress.observe(cmd) }
         return
       }
