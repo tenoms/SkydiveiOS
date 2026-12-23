@@ -153,17 +153,29 @@ private final class AnnotationCanvasView: UIView {
       clear()
       return true
     }
-    let color = parseColor(cmd["color"] as? String ?? cmd["stroke_color"] as? String) ?? .systemRed
-    let lineWidth = CGFloat(max(1.5, min(14, cmd.num("width") ?? cmd.num("stroke_width") ?? 3.5)))
+    let color = parseColor(cmd["color"] as? String ?? cmd["stroke_color"] as? String ?? cmd["stroke"] as? String) ?? .systemRed
+    let lineWidth = CGFloat(max(1.5, min(14, cmd.num("width") ?? cmd.num("stroke_width") ?? cmd.num("thickness") ?? 3.5)))
     let drawID = (cmd["drawing_id"] as? String) ?? id
+    let tool = (cmd["shape"] as? String ?? cmd["tool"] as? String ?? "pen").lowercased()
 
-    if type == "computer.label" || type == "text" || cmd["text"] != nil {
+    if type == "computer.label" || tool == "text" || tool == "text1" || cmd["text"] != nil {
       guard let text = cmd["text"] as? String, !text.isEmpty else { return false }
-      let pt = extractPoint(cmd, screen: screen) ?? CGPoint(x: bounds.midX, y: 120)
+      let pt = extractPoint(cmd, screen: screen) ?? CGPoint(x: bounds.midX - 40, y: 120)
       let fsize = CGFloat(max(12, min(32, cmd.num("font_size") ?? cmd.num("size") ?? 16)))
       items[drawID] = Item(id: drawID, path: nil, stroke: color, fill: nil, text: text, origin: pt, fontSize: fsize, preview: preview)
       setNeedsDisplay()
       return true
+    }
+
+    if tool == "circle" || type == "computer.circle" {
+      if let center = extractPoint(cmd, screen: screen, keys: ["center", "point", "origin"]),
+         let r = cmd.num("radius") {
+        let rx = CGFloat(r) * (bounds.width / CGFloat(max(1, screen.videoWidth)))
+        let rect = CGRect(x: center.x - rx, y: center.y - rx, width: rx * 2, height: rx * 2)
+        let path = UIBezierPath(ovalIn: rect); path.lineWidth = lineWidth
+        items[drawID] = Item(id: drawID, path: path, stroke: color, fill: nil, text: nil, origin: nil, fontSize: 15, preview: preview)
+        setNeedsDisplay(); return true
+      }
     }
 
     let pts = extractPoints(cmd, screen: screen)
@@ -172,11 +184,10 @@ private final class AnnotationCanvasView: UIView {
       path.lineWidth = lineWidth
       path.lineCapStyle = .round
       path.lineJoinStyle = .round
-      let shape = (cmd["shape"] as? String ?? cmd["tool"] as? String ?? "pen").lowercased()
-      if shape == "circle" || shape == "oval" || shape == "ellipse" {
+      if tool == "circle" || tool == "oval" || tool == "ellipse" || type == "computer.circle" {
         let rect = rectFrom(pts[0], pts.last!)
         path.append(UIBezierPath(ovalIn: rect))
-      } else if shape == "rect" || shape == "rectangle" || shape == "box" {
+      } else if tool == "rect" || tool == "rectangle" || tool == "box" || type == "computer.rect" || type == "computer.box" {
         let rect = rectFrom(pts[0], pts.last!)
         path.append(UIBezierPath(roundedRect: rect, cornerRadius: 8))
       } else {
@@ -188,7 +199,7 @@ private final class AnnotationCanvasView: UIView {
       return true
     }
 
-    if let x = cmd.num("x"), let y = cmd.num("y"), let w = cmd.num("width"), let h = cmd.num("height") {
+    if let x = cmd.num("x"), let y = cmd.num("y"), let w = cmd.num("width") ?? cmd.num("w"), let h = cmd.num("height") ?? cmd.num("h") {
       let tl = screen.screenPoint(x: x, y: y)
       let br = screen.screenPoint(x: x + w, y: y + h)
       let path = UIBezierPath(roundedRect: rectFrom(tl, br), cornerRadius: 8)
@@ -228,9 +239,9 @@ private final class AnnotationCanvasView: UIView {
     CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
   }
 
-  private func extractPoint(_ cmd: Message, screen: PhoneScreen) -> CGPoint? {
+  private func extractPoint(_ cmd: Message, screen: PhoneScreen, keys: [String] = ["origin", "point", "center"]) -> CGPoint? {
     if let x = cmd.num("x"), let y = cmd.num("y") { return screen.screenPoint(x: x, y: y) }
-    for key in ["origin", "point"] {
+    for key in keys {
       if let d = cmd[key] as? Message, let x = d.num("x"), let y = d.num("y") { return screen.screenPoint(x: x, y: y) }
       if let arr = cmd[key] as? [Any], arr.count >= 2,
          let x = (arr[0] as? NSNumber)?.doubleValue, let y = (arr[1] as? NSNumber)?.doubleValue {
@@ -241,15 +252,21 @@ private final class AnnotationCanvasView: UIView {
   }
 
   private func extractPoints(_ cmd: Message, screen: PhoneScreen) -> [CGPoint] {
-    guard let raw = cmd["points"] as? [Any] else { return [] }
-    return raw.compactMap { e in
-      if let d = e as? Message, let x = d.num("x"), let y = d.num("y") { return screen.screenPoint(x: x, y: y) }
-      if let a = e as? [Any], a.count >= 2,
-         let x = (a[0] as? NSNumber)?.doubleValue, let y = (a[1] as? NSNumber)?.doubleValue {
-        return screen.screenPoint(x: x, y: y)
+    if let raw = cmd["points"] as? [Any] {
+      return raw.compactMap { e in
+        if let d = e as? Message, let x = d.num("x"), let y = d.num("y") { return screen.screenPoint(x: x, y: y) }
+        if let a = e as? [Any], a.count >= 2,
+           let x = (a[0] as? NSNumber)?.doubleValue, let y = (a[1] as? NSNumber)?.doubleValue {
+          return screen.screenPoint(x: x, y: y)
+        }
+        return nil
       }
-      return nil
     }
+    if let a = extractPoint(cmd, screen: screen, keys: ["start", "from"]),
+       let b = extractPoint(cmd, screen: screen, keys: ["end", "to"]) {
+      return [a, b]
+    }
+    return []
   }
 
   private func parseColor(_ raw: String?) -> UIColor? {

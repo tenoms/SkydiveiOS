@@ -224,8 +224,10 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   }
 
   func answer(id: String, status: String, code: String? = nil) {
+    let finalCode = (code?.isEmpty == false) ? code : (status == "succeeded" ? nil : (status == "skipped" ? "stale_context" : "invalid_command"))
     var entry: Message = ["command_id": id, "status": status]
-    if let code { entry["code"] = code }
+    if let finalCode { entry["code"] = finalCode }
+    os_log("[SkydiveiOS] CMD_RESULT id=%{public}@ status=%{public}@ code=%{public}@", log: skydiveLog, type: .default, id, status, finalCode ?? "nil")
     _ = sendEvent("computer.command.results", ["results": [entry], "held_modifiers": [String]()])
   }
 
@@ -327,7 +329,7 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     guard !stopped, let data = text.data(using: .utf8),
           let event = try? JSONSerialization.jsonObject(with: data) as? Message,
           let kind = event["type"] as? String else { return }
-    os_log("[SkydiveiOS] DC_RECV type=%{public}@ body=%{public}@", log: skydiveLog, type: .default, kind, String(text.prefix(240)))
+    os_log("[SkydiveiOS] DC_RECV type=%{public}@ body=%{public}@", log: skydiveLog, type: .default, kind, String(text.prefix(800)))
 
     switch kind {
     case "session.created":
@@ -462,8 +464,12 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
           return
         }
         if blocked { continue }
-        guard let cmd, let cap = (u["input_video_capture_ntp_ms"] as? NSNumber)?.uint64Value,
-              peer?.frames.lookupCaptureMs(cap) != nil else {
+        let cap = (u["input_video_capture_ntp_ms"] as? NSNumber)?.uint64Value ?? 0
+        guard let cmd else {
+          answer(id: cid, status: "failed", code: "invalid_command")
+          continue
+        }
+        guard cap > 0, peer?.frames.lookupCaptureMs(cap) != nil else {
           emit("event", ["name": "command.stale"])
           answer(id: cid, status: "skipped", code: "stale_context")
           continue

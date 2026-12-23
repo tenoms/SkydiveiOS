@@ -324,10 +324,10 @@ import UIKit
       }
       let ok = actions?.execute(cmd, captured: (msg["captured"] as? Double) ?? Date().timeIntervalSince1970) ?? false
       if !ok && actions?.interrupted == true {
-        client?.answer(id: id, status: "skipped", code: "user_interrupted")
+        client?.answer(id: id, status: "skipped", code: "stale_context")
         log("用户接手，已跳过 \(name)")
       } else {
-        client?.answer(id: id, status: ok ? "succeeded" : "failed")
+        client?.answer(id: id, status: ok ? "succeeded" : "failed", code: ok ? nil : "invalid_command")
         if ok { progress.observe(cmd) }
         log("动作 \(name) => \(ok ? "OK" : "SKIP")")
       }
