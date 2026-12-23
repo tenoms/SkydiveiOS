@@ -244,6 +244,11 @@ typedef NS_ENUM(NSInteger, SDSdpType) {
 @interface LKRTCVideoEncoderSettings : NSObject
 @property(nonatomic) uint16_t width;
 @property(nonatomic) uint16_t height;
+@property(nonatomic) unsigned int startBitrate;
+@property(nonatomic) unsigned int maxBitrate;
+@property(nonatomic) unsigned int minBitrate;
+@property(nonatomic) uint32_t maxFramerate;
+@property(nonatomic) NSUInteger mode;
 @end
 
 typedef BOOL (^SDRTCEncoderCallback)(LKRTCEncodedImage *frame, id<LKRTCCodecSpecificInfo> info);
@@ -292,6 +297,9 @@ typedef BOOL (^SDRTCEncoderCallback)(LKRTCEncodedImage *frame, id<LKRTCCodecSpec
 - (void)offerForConstraints:(LKRTCMediaConstraints *)constraints completionHandler:(void (^)(LKRTCSessionDescription *_Nullable sdp, NSError *_Nullable error))completion;
 - (void)setLocalDescription:(LKRTCSessionDescription *)sdp completionHandler:(void (^)(NSError *_Nullable error))completion;
 - (void)setRemoteDescription:(LKRTCSessionDescription *)sdp completionHandler:(void (^)(NSError *_Nullable error))completion;
+- (BOOL)setBweMinBitrateBps:(nullable NSNumber *)minBitrateBps
+          currentBitrateBps:(nullable NSNumber *)currentBitrateBps
+              maxBitrateBps:(nullable NSNumber *)maxBitrateBps;
 - (void)statisticsWithCompletionHandler:(void (^)(id report))completion;
 - (void)close;
 @end
@@ -346,6 +354,7 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
 
 @interface SDTimedH264Encoder : NSObject <LKRTCVideoEncoder>
 - (instancetype)initWithInner:(id<LKRTCVideoEncoder>)inner frames:(SDFrameIndex *)frames;
+- (void)requestRecovery;
 @end
 
 @implementation SDTimedH264Encoder {
@@ -354,6 +363,13 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
   LKRTCVideoEncoderSettings *_lastSettings;
   int _lastCores;
   int _encodeErrCount;
+  uint64_t _encodeCalls;
+  uint64_t _encodedCallbacks;
+  uint32_t _bitrateCalls;
+  uint32_t _lastBitrateKbit;
+  uint32_t _lastFramerate;
+  _Atomic BOOL _needsRestart;
+  _Atomic BOOL _forceKeyFrame;
 }
 - (instancetype)initWithInner:(id<LKRTCVideoEncoder>)inner frames:(SDFrameIndex *)frames {
   if ((self = [super init])) {
@@ -362,40 +378,81 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
   }
   return self;
 }
+- (void)requestRecovery {
+  _needsRestart = YES;
+  _forceKeyFrame = YES;
+}
 - (void)setCallback:(SDRTCEncoderCallback)callback {
   SDFrameIndex *frames = _frames;
+  __weak SDTimedH264Encoder *weakSelf = self;
   [_inner setCallback:^BOOL(LKRTCEncodedImage *frame, id<LKRTCCodecSpecificInfo> info) {
     NSData *raw = frame.buffer;
+    BOOL patchedOK = NO;
     if (raw.length > 0) {
       SDFrameStamp *stamp = [frames recordWidth:frame.encodedWidth height:frame.encodedHeight];
       NSData *patched = SDInjectTimingNAL(raw, stamp.captureMs, stamp.elapsedUs);
       if (patched != nil) {
         frame.buffer = patched;
+        patchedOK = YES;
       }
     }
-    return callback(frame, info);
+    BOOL cbRet = callback(frame, info);
+    SDTimedH264Encoder *strongSelf = weakSelf;
+    if (strongSelf) {
+      strongSelf->_encodedCallbacks++;
+      if (strongSelf->_encodedCallbacks <= 3 || strongSelf->_encodedCallbacks % 25 == 0) {
+        os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_ENCODED n=%llu len=%lu patched=%d ret=%d",
+               strongSelf->_encodedCallbacks, (unsigned long)raw.length, patchedOK ? 1 : 0, cbRet ? 1 : 0);
+      }
+    }
+    return cbRet;
   }];
 }
 - (NSInteger)startEncodeWithSettings:(LKRTCVideoEncoderSettings *)settings numberOfCores:(int)numberOfCores {
   _lastSettings = settings;
   _lastCores = numberOfCores;
   _encodeErrCount = 0;
+  _needsRestart = NO;
+  _forceKeyFrame = YES;
   NSInteger rc = [_inner startEncodeWithSettings:settings numberOfCores:numberOfCores];
-  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_START rc=%ld impl=%{public}@", (long)rc, [_inner implementationName]);
+  os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_START rc=%ld impl=%{public}@ %ux%u start=%u min=%u max=%u fps=%u mode=%lu cores=%d",
+         (long)rc, [_inner implementationName],
+         (unsigned)settings.width, (unsigned)settings.height,
+         settings.startBitrate, settings.minBitrate, settings.maxBitrate,
+         settings.maxFramerate, (unsigned long)settings.mode, numberOfCores);
   return rc;
 }
 - (NSInteger)releaseEncoder { return [_inner releaseEncoder]; }
 - (NSInteger)encode:(id)frame codecSpecificInfo:(id<LKRTCCodecSpecificInfo>)info frameTypes:(NSArray<NSNumber *> *)frameTypes {
-  NSInteger rc = [_inner encode:frame codecSpecificInfo:info frameTypes:frameTypes];
+  _encodeCalls++;
+  if (_needsRestart && _lastSettings) {
+    _needsRestart = NO;
+    [_inner releaseEncoder];
+    NSInteger rrc = [_inner startEncodeWithSettings:_lastSettings numberOfCores:_lastCores];
+    if (_lastBitrateKbit > 0) {
+      [_inner setBitrate:_lastBitrateKbit framerate:MAX(1u, _lastFramerate)];
+    }
+    _forceKeyFrame = YES;
+    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_RECOVER rc=%ld calls=%llu cb=%llu br=%u",
+           (long)rrc, _encodeCalls, _encodedCallbacks, _lastBitrateKbit);
+  }
+  NSArray<NSNumber *> *effectiveTypes = frameTypes;
+  if (_forceKeyFrame) {
+    _forceKeyFrame = NO;
+    effectiveTypes = @[@(3)]; // RTCFrameTypeVideoFrameKey
+  }
+  if (_encodeCalls <= 5 || _encodeCalls % 25 == 0) {
+    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_ENCODE n=%llu types=%{public}@ cb=%llu",
+           _encodeCalls, [effectiveTypes componentsJoinedByString:@","] ?: @"", _encodedCallbacks);
+  }
+  NSInteger rc = [_inner encode:frame codecSpecificInfo:info frameTypes:effectiveTypes];
   if (rc != 0) {
     _encodeErrCount++;
     if (_encodeErrCount == 1 || _encodeErrCount % 15 == 0) {
       os_log_error(OS_LOG_DEFAULT, "[SkydiveiOS] H264_ENCODE_ERR rc=%ld count=%d", (long)rc, _encodeErrCount);
     }
     if (_lastSettings && _encodeErrCount % 3 == 0) {
-      [_inner releaseEncoder];
-      NSInteger rrc = [_inner startEncodeWithSettings:_lastSettings numberOfCores:_lastCores];
-      os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_RESTART rc=%ld", (long)rrc);
+      _needsRestart = YES;
     }
   } else if (_encodeErrCount > 0) {
     _encodeErrCount = 0;
@@ -403,6 +460,13 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
   return rc;
 }
 - (int)setBitrate:(uint32_t)bitrateKbit framerate:(uint32_t)framerate {
+  _bitrateCalls++;
+  BOOL edge = (_bitrateCalls <= 5) || (bitrateKbit == 0) || (_lastBitrateKbit == 0 && bitrateKbit > 0);
+  _lastBitrateKbit = bitrateKbit;
+  _lastFramerate = framerate;
+  if (edge) {
+    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] H264_BITRATE n=%u kbit=%u fps=%u", _bitrateCalls, bitrateKbit, framerate);
+  }
   return [_inner setBitrate:bitrateKbit framerate:framerate];
 }
 - (NSString *)implementationName { return [_inner implementationName]; }
@@ -420,11 +484,13 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
 
 @interface SDTimedH264EncoderFactory : NSObject <LKRTCVideoEncoderFactory>
 - (instancetype)initWithFrames:(SDFrameIndex *)frames;
+- (void)requestEncoderRecovery;
 @end
 
 @implementation SDTimedH264EncoderFactory {
   id<LKRTCVideoEncoderFactory> _inner;
   SDFrameIndex *_frames;
+  __weak SDTimedH264Encoder *_currentEncoder;
 }
 - (instancetype)initWithFrames:(SDFrameIndex *)frames {
   if ((self = [super init])) {
@@ -434,10 +500,16 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
   }
   return self;
 }
+- (void)requestEncoderRecovery {
+  [_currentEncoder requestRecovery];
+}
 - (id<LKRTCVideoEncoder>)createEncoder:(LKRTCVideoCodecInfo *)info {
   id<LKRTCVideoEncoder> inner = [_inner createEncoder:info];
   os_log(OS_LOG_DEFAULT, "[SkydiveiOS] CREATE_ENC name=%{public}@ inner=%p", info ? [info valueForKey:@"name"] : @"nil", inner);
-  return inner ? [[SDTimedH264Encoder alloc] initWithInner:inner frames:_frames] : nil;
+  if (!inner) return nil;
+  SDTimedH264Encoder *wrapped = [[SDTimedH264Encoder alloc] initWithInner:inner frames:_frames];
+  _currentEncoder = wrapped;
+  return wrapped;
 }
 - (NSArray<LKRTCVideoCodecInfo *> *)supportedCodecs {
   NSArray *list = _inner ? [_inner supportedCodecs] : @[];
@@ -474,6 +546,8 @@ typedef OSStatus (^SDGetPlayoutBlock)(AudioUnitRenderActionFlags *ioActionFlags,
   NSLock *_pcmLock;
   NSMutableData *_pcm;
   uint64_t _sampleTime;
+  uint64_t _tickCount;
+  uint64_t _nonZeroTicks;
   BOOL _initialized, _playoutInit, _playing, _recInit, _recording;
 }
 static const double kSampleRate = 24000.0;
@@ -583,9 +657,7 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
   if (avail < needBytes) {
     memset(buf + avail, 0, needBytes - avail);
   }
-  static uint64_t sTickCount = 0;
-  static uint64_t sNonZeroTicks = 0;
-  sTickCount++;
+  _tickCount++;
   int16_t peak = 0;
   const int16_t *samples = (const int16_t *)buf;
   for (UInt32 i = 0; i < kFramesPerTick; i++) {
@@ -593,7 +665,7 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
     if (v < 0) v = (v == INT16_MIN) ? INT16_MAX : (int16_t)(-v);
     if (v > peak) peak = v;
   }
-  if (peak > 20) sNonZeroTicks++;
+  if (peak > 20) _nonZeroTicks++;
 
   AudioUnitRenderActionFlags flags = 0;
   AudioTimeStamp ts;
@@ -616,9 +688,9 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
     return noErr;
   };
   OSStatus rc = deliver(&flags, &ts, 0, kFramesPerTick, NULL, NULL, inputBlock);
-  if (sTickCount == 1 || sTickCount % 300 == 0) {
+  if (_tickCount == 1 || _tickCount % 300 == 0) {
     os_log(OS_LOG_DEFAULT, "[SkydiveiOS] AUDIO_TICK n=%llu nonZero=%llu peak=%d avail=%lu rc=%d",
-           sTickCount, sNonZeroTicks, (int)peak, (unsigned long)avail, (int)rc);
+           _tickCount, _nonZeroTicks, (int)peak, (unsigned long)avail, (int)rc);
   }
 }
 @end
@@ -636,6 +708,7 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
   SDCustomAudioDevice *_audioDevice;
   SDTimedH264EncoderFactory *_encoderFactory;
   void (^_iceWaiter)(NSString *_Nullable sdp);
+  uint64_t _pushedCount;
   BOOL _closed;
 }
 
@@ -755,22 +828,34 @@ static const NSUInteger kMaxBufferedBytes = 24000 * 2; // 1 second cap
   os_log(OS_LOG_DEFAULT, "[SkydiveiOS] REMOTE_SDP=%{public}@", [summary componentsJoinedByString:@" | "]);
   Class sdpCls = NSClassFromString(@"LKRTCSessionDescription");
   LKRTCSessionDescription *desc = [[sdpCls alloc] initWithType:SDSdpTypeAnswer sdp:sdp];
-  [_pc setRemoteDescription:desc completionHandler:completion];
+  __weak SDWebRTCPeer *weakSelf = self;
+  [_pc setRemoteDescription:desc completionHandler:^(NSError *err) {
+    SDWebRTCPeer *strongSelf = weakSelf;
+    if (!err && strongSelf && strongSelf->_pc && [strongSelf->_pc respondsToSelector:@selector(setBweMinBitrateBps:currentBitrateBps:maxBitrateBps:)]) {
+      BOOL ok = [strongSelf->_pc setBweMinBitrateBps:@(150000) currentBitrateBps:@(800000) maxBitrateBps:@(2500000)];
+      os_log(OS_LOG_DEFAULT, "[SkydiveiOS] BWE_SET ok=%d", ok ? 1 : 0);
+    }
+    completion(err);
+  }];
 }
 
 - (void)pushPixelBuffer:(CVPixelBufferRef)pixelBuffer timestampNs:(int64_t)timestampNs {
   if (_closed || !_videoSource || !pixelBuffer) return;
-  static uint64_t sPushed = 0;
-  sPushed++;
-  if (sPushed == 1) {
-    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] PUSH_FIRST_PB %zux%zu fmt=0x%x",
-           CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer), CVPixelBufferGetPixelFormatType(pixelBuffer));
+  _pushedCount++;
+  if (_pushedCount == 1) {
+    os_log(OS_LOG_DEFAULT, "[SkydiveiOS] PUSH_FIRST_PB %zux%zu fmt=0x%x ts=%lld",
+           CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer),
+           CVPixelBufferGetPixelFormatType(pixelBuffer), timestampNs);
   }
   Class pbCls = NSClassFromString(@"LKRTCCVPixelBuffer");
   Class vfCls = NSClassFromString(@"LKRTCVideoFrame");
   id buf = [[pbCls alloc] initWithPixelBuffer:pixelBuffer];
   LKRTCVideoFrame *frame = [[vfCls alloc] initWithBuffer:buf rotation:0 timeStampNs:timestampNs];
   [_videoSource capturer:self didCaptureVideoFrame:frame];
+}
+
+- (void)requestEncoderRecovery {
+  [_encoderFactory requestEncoderRecovery];
 }
 
 - (void)pushAudioPCM:(NSData *)pcm24kMonoInt16 {

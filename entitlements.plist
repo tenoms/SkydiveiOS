@@ -46,6 +46,8 @@
     <true/>
     <key>com.apple.frontboard.launchapplications</key>
     <true/>
+    <key>com.apple.springboard.accessibility-window-hosting</key>
+    <true/>
     <key>get-task-allow</key>
     <true/>
 </dict>

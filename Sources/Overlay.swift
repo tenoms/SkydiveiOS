@@ -5,11 +5,13 @@ private let ovLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "
 
 @MainActor final class GlobalOverlay {
   private var window: UIWindow?
+  private var registeredContextID: UInt32 = 0
   private var canvas: AnnotationCanvasView?
   private var pillLabel: UILabel?
   private var pillContainer: UIView?
   private var rippleLayer: CAShapeLayer?
   private let screen: PhoneScreen
+  private static let overlayLevel: Double = 10_000_010.0
 
   init(screen: PhoneScreen) {
     self.screen = screen
@@ -17,19 +19,11 @@ private let ovLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "
 
   func show() {
     guard window == nil else { return }
-    let w = UIWindow(frame: UIScreen.main.bounds)
-    w.windowLevel = UIWindow.Level(rawValue: 2000)
-    w.isUserInteractionEnabled = false
-    w.backgroundColor = .clear
+    let w = SVCreateSystemOverlayWindow(UIScreen.main.bounds, Self.overlayLevel)
     let vc = UIViewController()
     vc.view.backgroundColor = .clear
     vc.view.isUserInteractionEnabled = false
     w.rootViewController = vc
-    let sel = NSSelectorFromString("_setSecure:")
-    if w.responds(to: sel) {
-      let fn = unsafeBitCast(w.method(for: sel), to: (@convention(c) (AnyObject, Selector, Bool) -> Void).self)
-      fn(w, sel, true)
-    }
 
     let c = AnnotationCanvasView(frame: w.bounds)
     c.backgroundColor = .clear
@@ -75,8 +69,11 @@ private let ovLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "
     pillLabel = label
     pillContainer = pill
     w.isHidden = false
+    let ctxID = SVRegisterSystemOverlayWindow(w, Self.overlayLevel)
+    registeredContextID = ctxID
     window = w
-    os_log("[SkydiveiOS] OVERLAY_SHOW frame=%{public}@", log: ovLog, type: .default, NSCoder.string(for: w.frame))
+    os_log("[SkydiveiOS] OVERLAY_SHOW frame=%{public}@ ctxId=%u level=%.0f", log: ovLog, type: .default,
+           NSCoder.string(for: w.frame), ctxID, Self.overlayLevel)
   }
 
   func updateStatus(_ text: String, dotColor: UIColor = .systemCyan) {
@@ -129,6 +126,10 @@ private let ovLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "
   }
 
   func hide() {
+    if registeredContextID != 0 {
+      SVUnregisterSystemOverlayWindow(registeredContextID)
+      registeredContextID = 0
+    }
     window?.isHidden = true
     window = nil
     canvas = nil

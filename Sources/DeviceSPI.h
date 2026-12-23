@@ -1,6 +1,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -39,5 +40,10 @@ FOUNDATION_EXPORT void SVStartTouchMonitor(SVTouchMonitorBlock handler);
 FOUNDATION_EXPORT void SVStopTouchMonitor(void);
 /// True while an event originated from our own synthetic dispatcher (within recent window).
 FOUNDATION_EXPORT uint64_t SVLastSyntheticDispatchNs(void);
+
+/// System-level pass-through overlay window hosted via SpringBoardServices so annotations stay visible over all apps.
+FOUNDATION_EXPORT UIWindow *SVCreateSystemOverlayWindow(CGRect frame, double level);
+FOUNDATION_EXPORT unsigned int SVRegisterSystemOverlayWindow(UIWindow *window, double level);
+FOUNDATION_EXPORT void SVUnregisterSystemOverlayWindow(unsigned int contextId);
 
 NS_ASSUME_NONNULL_END

@@ -423,3 +423,80 @@ void SVStopTouchMonitor(void) {
   }
   sMonitorBlock = nil;
 }
+
+// MARK: - System-level overlay window (SpringBoardServices window hosting)
+
+@interface SVSystemOverlayWindow : UIWindow
+@end
+
+@implementation SVSystemOverlayWindow
++ (BOOL)_isSystemWindow { return YES; }
+- (BOOL)_isWindowServerHostingManaged { return NO; }
+- (BOOL)_ignoresHitTest { return YES; }
+- (BOOL)_isSecure { return YES; }
+- (BOOL)_shouldCreateContextAsSecure { return YES; }
+@end
+
+static id sWindowHostingController = nil;
+
+static id SVGetWindowHostingController(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+    Class cls = NSClassFromString(@"SBSAccessibilityWindowHostingController");
+    if (cls) {
+      sWindowHostingController = [[cls alloc] init];
+    }
+  });
+  return sWindowHostingController;
+}
+
+UIWindow *SVCreateSystemOverlayWindow(CGRect frame, double level) {
+  SVSystemOverlayWindow *w = [[SVSystemOverlayWindow alloc] initWithFrame:frame];
+  w.windowLevel = level;
+  w.userInteractionEnabled = NO;
+  w.backgroundColor = UIColor.clearColor;
+  return w;
+}
+
+unsigned int SVRegisterSystemOverlayWindow(UIWindow *window, double level) {
+  if (!window) return 0;
+  SEL ctxSel = NSSelectorFromString(@"_contextId");
+  if (![window respondsToSelector:ctxSel]) return 0;
+  unsigned int ctxId = 0;
+  NSMethodSignature *ctxSig = [window methodSignatureForSelector:ctxSel];
+  if (ctxSig) {
+    NSInvocation *ctxInv = [NSInvocation invocationWithMethodSignature:ctxSig];
+    [ctxInv setTarget:window];
+    [ctxInv setSelector:ctxSel];
+    [ctxInv invoke];
+    [ctxInv getReturnValue:&ctxId];
+  }
+  if (ctxId == 0) return 0;
+  id host = SVGetWindowHostingController();
+  SEL regSel = NSSelectorFromString(@"registerWindowWithContextID:atLevel:");
+  if (host && [host respondsToSelector:regSel]) {
+    NSMethodSignature *sig = [NSMethodSignature signatureWithObjCTypes:"v@:Id"];
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    [inv setTarget:host];
+    [inv setSelector:regSel];
+    [inv setArgument:&ctxId atIndex:2];
+    [inv setArgument:&level atIndex:3];
+    [inv invoke];
+  }
+  return ctxId;
+}
+
+void SVUnregisterSystemOverlayWindow(unsigned int contextId) {
+  if (contextId == 0) return;
+  id host = SVGetWindowHostingController();
+  SEL unregSel = NSSelectorFromString(@"unregisterWindowWithContextID:");
+  if (host && [host respondsToSelector:unregSel]) {
+    NSMethodSignature *sig = [NSMethodSignature signatureWithObjCTypes:"v@:I"];
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    [inv setTarget:host];
+    [inv setSelector:unregSel];
+    [inv setArgument:&contextId atIndex:2];
+    [inv invoke];
+  }
+}

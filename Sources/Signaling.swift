@@ -43,7 +43,13 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
   private var muted = false
   private var control = true
   private var hasVideoFrame = false
+  private var remoteSDPApplied = false
+  private var latestPixelBuffer: CVPixelBuffer?
+  private let frameLock = NSLock()
   private var videoFramesPushed = 0
+  private var lastTickPushed = 0
+  private var lastTickEncoded = 0
+  private var stallTicks = 0
   private var audioChunksPushed = 0
   private var peakMicLevel = 0.0
   private var memoryRevision = 0
@@ -198,17 +204,43 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
       self.sessionID = decoded.session.id
       self.peer?.setRemoteAnswerSDP(decoded.transport.sdp) { [weak self] setErr in
         guard let self, !self.stopped else { return }
-        if setErr != nil { self.fail("无法应用服务端 WebRTC 应答。") }
+        if setErr != nil {
+          self.fail("无法应用服务端 WebRTC 应答。")
+          return
+        }
+        self.frameLock.lock()
+        self.remoteSDPApplied = true
+        let pending = self.latestPixelBuffer
+        self.latestPixelBuffer = nil
+        self.frameLock.unlock()
+        if let pending {
+          self.pushNow(pending)
+        }
       }
     }.resume()
   }
 
-  func pixelBuffer(_ buffer: CVPixelBuffer) {
+  private func pushNow(_ buffer: CVPixelBuffer) {
     guard !stopped, let peer else { return }
-    hasVideoFrame = true
+    frameLock.lock()
     videoFramesPushed += 1
-    let tsNs = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+    frameLock.unlock()
+    let tsNs = Int64(bitPattern: DispatchTime.now().uptimeNanoseconds & UInt64(Int64.max))
     peer.push(buffer, timestampNs: tsNs)
+  }
+
+  func pixelBuffer(_ buffer: CVPixelBuffer) {
+    guard !stopped else { return }
+    hasVideoFrame = true
+    frameLock.lock()
+    let ready = remoteSDPApplied
+    if !ready {
+      latestPixelBuffer = buffer
+    }
+    frameLock.unlock()
+    if ready {
+      pushNow(buffer)
+    }
   }
 
   func audio(_ pcm: Data, level: Double = 0.0) {
@@ -239,6 +271,10 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
     guard !stopped else { return }
     stopped = true
     active = false
+    frameLock.lock()
+    remoteSDPApplied = false
+    latestPixelBuffer = nil
+    frameLock.unlock()
     DispatchQueue.main.async { [weak self] in
       self?.frameCheckTimer?.invalidate()
       self?.frameCheckTimer = nil
@@ -300,10 +336,23 @@ final class SkydiveClient: NSObject, SDWebRTCPeerDelegate {
         guard let self, !self.stopped, let peer = self.peer else { return }
         let pushedAudio = self.audioChunksPushed
         let pushedVideo = self.videoFramesPushed
+        let encodedNow = peer.frames.count
         let peak = self.peakMicLevel
         self.peakMicLevel = 0.0
         os_log("[SkydiveiOS] TICK videoPushed=%d encoded=%ld audioChunks=%d peakMic=%.3f active=%d", log: skydiveLog, type: .default,
-               pushedVideo, peer.frames.count, pushedAudio, peak, self.active ? 1 : 0)
+               pushedVideo, encodedNow, pushedAudio, peak, self.active ? 1 : 0)
+        if pushedVideo > self.lastTickPushed + 2 && encodedNow == self.lastTickEncoded {
+          self.stallTicks += 1
+          if self.stallTicks >= 2 {
+            self.stallTicks = 0
+            os_log("[SkydiveiOS] ENC_STALL_RECOVER pushed=%d encoded=%ld", log: skydiveLog, type: .error, pushedVideo, encodedNow)
+            peer.requestEncoderRecovery()
+          }
+        } else if encodedNow > self.lastTickEncoded {
+          self.stallTicks = 0
+        }
+        self.lastTickPushed = pushedVideo
+        self.lastTickEncoded = encodedNow
         peer.pollRTT { [weak self] rtt in
           guard let self, !self.stopped else { return }
           if let v = rtt?.doubleValue, v > 450 { self.rttBad += 1; self.rttGood = 0 }

@@ -49,6 +49,7 @@ FOUNDATION_EXPORT NSData *_Nullable SDInjectTimingNAL(NSData *annexB, uint64_t n
 - (void)pushPixelBuffer:(CVPixelBufferRef)pixelBuffer timestampNs:(int64_t)timestampNs;
 - (void)pushAudioPCM:(NSData *)pcm24kMonoInt16;
 - (void)clearAudio;
+- (void)requestEncoderRecovery;
 - (BOOL)sendText:(NSString *)text;
 - (void)pollRTTWithCompletion:(void (^)(NSNumber *_Nullable rttMs))completion;
 - (void)close;
