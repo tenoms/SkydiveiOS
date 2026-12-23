@@ -69,11 +69,12 @@ import UIKit
 
   func refreshQuota() {
     guard let creds = AuthStore.load() else { quotaText = nil; return }
-    var req = URLRequest(url: URL(string: "https://chatgpt.com/backend-api/wham/usage")!, timeoutInterval: 15)
+    var req = URLRequest(url: URL(string: "https://chatgpt.com/backend-api/wham/usage")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
     req.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
     if let aid = creds.accountID { req.setValue(aid, forHTTPHeaderField: "ChatGPT-Account-ID") }
     req.setValue("Codex Desktop", forHTTPHeaderField: "originator")
     req.setValue("chatgpt", forHTTPHeaderField: "OAI-App-Brand")
+    req.setValue("1", forHTTPHeaderField: "x-openai-codex-pricing-chooser")
     URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
       guard let data, (resp as? HTTPURLResponse)?.statusCode == 200,
             let j = try? JSONSerialization.jsonObject(with: data) as? Message else { return }
