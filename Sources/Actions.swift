@@ -1,213 +1,243 @@
-import Foundation
 import UIKit
 
+/// Plays the assistant's commands back as touches and keystrokes, strictly one after another.
 @MainActor final class PhoneActions {
-  let screen: PhoneScreen
-  let enabled: Bool
-  let overlay: GlobalOverlay?
+  /// Raw values are the result statuses the service expects.
+  enum Outcome: String { case done = "succeeded", invalid = "failed", stale = "skipped" }
+
   var onInterruption: (() -> Void)?
-  private(set) var lastUserTouchTime: TimeInterval = 0
-  private(set) var interrupted = false
-  private var pointer: (Double, Double)?
-  private var isDragging = false
-  private var dragReleaseAt: TimeInterval = 0
+  var heldModifiers: [String] { held.compactMap { Self.modifierNames[$0] } }
+  /// Seconds until everything queued so far has finished playing.
+  var remaining: TimeInterval { max(0, busyUntil - ProcessInfo.processInfo.systemUptime) }
+
+  private let screen: PhoneScreen
+  private let enabled: Bool
+  private let overlay: GlobalOverlay?
+  private var pointer: CGPoint?  // video pixels
+  private var dragging = false
+  private var held = [UInt32]()
+  private var fingerDown: CGPoint?, keysDown = [UInt32]()  // what the system currently sees pressed
+  private var busyUntil: TimeInterval = 0
+  private var generation = 0
+  private var lastUserTouch: TimeInterval = 0
+
+  /// USB HID keyboard usages. Lock and volume keys are left out on purpose: together they can trigger Emergency SOS.
+  private static let keys: [String: UInt32] = {
+    var map: [String: UInt32] = [
+      "enter": 0x28, "return": 0x28, "backspace": 0x2A, "delete": 0x2A, "tab": 0x2B, "space": 0x2C, " ": 0x2C,
+      "pageup": 0x4B, "end": 0x4D, "pagedown": 0x4E, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52,
+    ]
+    for (i, c) in "abcdefghijklmnopqrstuvwxyz1234567890".enumerated() { map[String(c)] = 0x04 + UInt32(i) }
+    for (i, c) in "-=[]\\".enumerated() { map[String(c)] = 0x2D + UInt32(i) }
+    for (i, c) in ";'`,./".enumerated() { map[String(c)] = 0x33 + UInt32(i) }
+    return map
+  }()
+  private static let shift: UInt32 = 0xE1, command: UInt32 = 0xE3
+  private static let modifiers: [String: UInt32] = [
+    "ctrl": 0xE0, "control": 0xE0, "shift": shift, "option": 0xE2, "alt": 0xE2, "cmd": command, "command": command, "meta": command,
+  ]
+  private static let modifierNames: [UInt32: String] = [0xE0: "ctrl", shift: "shift", 0xE2: "option", command: "cmd"]
 
   init(screen: PhoneScreen, control: Bool, overlay: GlobalOverlay?) {
     self.screen = screen
     self.enabled = control
     self.overlay = overlay
     if control {
-      SVStartTouchMonitor { [weak self] _, _, isDown in
-        guard isDown else { return }
-        DispatchQueue.main.async {
-          guard let self else { return }
-          self.lastUserTouchTime = ProcessInfo.processInfo.systemUptime
-          self.interrupted = true
-          self.onInterruption?()
-        }
+      SVStartTouchMonitor { [weak self] in
+        DispatchQueue.main.async { self?.yieldToUser() }
       }
     }
   }
 
-  func beginTask() { interrupted = false }
   func stop() {
-    if isDragging, let p = pointer {
-      let norm = screen.normalizedPoint(x: p.0, y: p.1)
-      SVTouchUpNormalized(norm.nx, norm.ny)
-      isDragging = false
-    }
+    releaseAll()
     SVStopTouchMonitor()
   }
 
-  func execute(_ cmd: Message, captured: Double) -> Bool {
-    guard enabled, let kind = cmd["type"] as? String else { return false }
-    interrupted = false
-
-    // Stateful desktop protocol: move -> click / drag -> move -> release.
-    let relX = (cmd["x"] as? Message).flatMap { $0["relative"] }.flatMap(Message.decodeNumber)
-    let relY = (cmd["y"] as? Message).flatMap { $0["relative"] }.flatMap(Message.decodeNumber)
+  /// `captured` is when the frame the assistant was looking at was taken.
+  func execute(_ cmd: Message, captured: TimeInterval) -> Outcome {
+    let kind = cmd["type"] as? String ?? ""
+    if kind == "computer.sleep" || kind == "computer.wait" {
+      play(max(0, min(5000, cmd.num("ms") ?? 0)) / 1000)
+      return .done
+    }
+    guard enabled else { return .invalid }
+    if kind == "computer.release" {
+      release(cmd["key"] as? String)
+      return .done
+    }
+    guard captured > lastUserTouch else { return .stale }
 
     switch kind {
-    case "computer.release":
-      if isDragging, let p = pointer {
-        let norm = screen.normalizedPoint(x: p.0, y: p.1)
-        let wait = max(0.0, dragReleaseAt - ProcessInfo.processInfo.systemUptime)
-        isDragging = false
-        dragReleaseAt = 0
-        if wait > 0.01 {
-          DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
-            SVTouchUpNormalized(norm.nx, norm.ny)
-          }
-        } else {
-          SVTouchUpNormalized(norm.nx, norm.ny)
-        }
-      }
-      return true
-
     case "computer.move":
-      let next: (Double, Double)?
-      if let rx = relX, let ry = relY {
-        let cur = pointer ?? (Double(screen.videoWidth) * 0.5, Double(screen.videoHeight) * 0.5)
-        next = (cur.0 + rx, cur.1 + ry)
+      guard let to = target(cmd) else { return .invalid }
+      if dragging, let from = pointer {
+        slide(from: from, to: to, steps: 10, over: 0.18)
       } else {
-        next = extractPoint(cmd)
+        ripple(at: to, .systemCyan)
       }
-      guard let pt = next else { return false }
-      let prev = pointer
-      pointer = pt
-      let norm = screen.normalizedPoint(x: pt.0, y: pt.1)
-      if isDragging {
-        // Interpolate smooth finger movement so iOS Home swipe / lists recognize velocity.
-        if let prev {
-          let p0 = screen.normalizedPoint(x: prev.0, y: prev.1)
-          let steps = 10
-          for i in 1...steps {
-            let t = Double(i) / Double(steps)
-            let ix = p0.nx + (norm.nx - p0.nx) * t
-            let iy = p0.ny + (norm.ny - p0.ny) * t
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(i * 18)) {
-              SVTouchMoveNormalized(ix, iy)
-            }
-          }
-          dragReleaseAt = ProcessInfo.processInfo.systemUptime + Double(steps * 18 + 15) / 1000.0
-        } else {
-          SVTouchMoveNormalized(norm.nx, norm.ny)
-        }
-      } else {
-        overlay?.showRipple(at: screen.screenPoint(x: pt.0, y: pt.1), color: .systemCyan)
-      }
-      return true
+      pointer = to
 
     case "computer.click":
-      guard let pt = extractPoint(cmd) ?? pointer else { return false }
-      pointer = pt
-      let norm = screen.normalizedPoint(x: pt.0, y: pt.1)
-      overlay?.showRipple(at: screen.screenPoint(x: pt.0, y: pt.1), color: .systemBlue)
-      let clicks = Int(cmd.num("count") ?? cmd.num("clicks") ?? 1)
-      let button = (cmd["button"] as? String ?? "left").lowercased()
-      if button == "right" || button == "secondary" {
-        SVLongPressNormalized(norm.nx, norm.ny, 0.75)
-      } else if clicks >= 2 {
-        SVDoubleTapNormalized(norm.nx, norm.ny)
+      guard let p = target(cmd) ?? pointer else { return .invalid }
+      pointer = p
+      ripple(at: p, .systemBlue)
+      if ["right", "secondary"].contains(cmd["button"] as? String) {
+        tap(p, hold: 0.75)
       } else {
-        SVTapNormalized(norm.nx, norm.ny, 0.06)
+        for _ in 0..<((cmd.num("count") ?? cmd.num("clicks") ?? 1) >= 2 ? 2 : 1) { tap(p, hold: 0.06) }
       }
-      return true
 
-    case "computer.drag":
-      if let from = extractPoint(cmd, xKey: "from_x", yKey: "from_y", nested: "start") ?? extractFirstPathPoint(cmd),
-         let to = extractPoint(cmd, xKey: "to_x", yKey: "to_y", nested: "end") ?? extractLastPathPoint(cmd) {
-        pointer = to
-        let p1 = screen.normalizedPoint(x: from.0, y: from.1)
-        let p2 = screen.normalizedPoint(x: to.0, y: to.1)
-        let dur = max(0.18, min(1.8, (cmd.num("duration_ms") ?? 380) / 1000.0))
-        SVSwipeNormalized(p1.nx, p1.ny, p2.nx, p2.ny, dur)
-        overlay?.showRipple(at: screen.screenPoint(x: to.0, y: to.1), color: .systemPurple)
-        return true
-      }
-      // Stateful drag-down (followed by computer.move + computer.release).
-      guard let pt = extractPoint(cmd) ?? pointer else { return false }
-      pointer = pt
-      isDragging = true
-      let norm = screen.normalizedPoint(x: pt.0, y: pt.1)
-      SVTouchDownNormalized(norm.nx, norm.ny)
-      overlay?.showRipple(at: screen.screenPoint(x: pt.0, y: pt.1), color: .systemPurple)
-      return true
+    case "computer.drag":  // finger down; move and release follow
+      guard let p = target(cmd) ?? pointer else { return .invalid }
+      pointer = p
+      dragging = true
+      ripple(at: p, .systemPurple)
+      play(0.02) { [self] in touch(.down, p) }
 
     case "computer.scroll":
-      let pt = extractPoint(cmd) ?? pointer ?? (Double(screen.videoWidth) * 0.5, Double(screen.videoHeight) * 0.52)
-      let dy = cmd.num("delta_y") ?? cmd.num("dy") ?? cmd.num("y_delta") ?? 0
-      let dx = cmd.num("delta_x") ?? cmd.num("dx") ?? cmd.num("x_delta") ?? 0
-      let start = screen.normalizedPoint(x: pt.0, y: pt.1)
-      let stepY = max(-0.42, min(0.42, (dy == 0 && dx == 0) ? -0.32 : (dy / 450.0) * 0.35))
-      let stepX = max(-0.42, min(0.42, (dx / 450.0) * 0.35))
-      let endX = max(0.08, min(0.92, start.nx - stepX))
-      let endY = max(0.12, min(0.88, start.ny - stepY))
-      SVSwipeNormalized(start.nx, start.ny, endX, endY, 0.28)
-      return true
+      let dx = cmd.num("dx") ?? 0, dy = cmd.num("dy") ?? 0
+      guard dx != 0 || dy != 0 else { return .invalid }
+      let w = CGFloat(screen.videoWidth), h = CGFloat(screen.videoHeight)
+      let from = target(cmd) ?? pointer ?? CGPoint(x: w * 0.5, y: h * 0.52)
+      let reach = { (delta: Double) in CGFloat(max(-0.42, min(0.42, delta / 450 * 0.35))) }
+      let to = CGPoint(x: max(w * 0.08, min(w * 0.92, from.x - reach(dx) * w)), y: max(h * 0.12, min(h * 0.88, from.y - reach(dy) * h)))
+      play(0.016) { [self] in touch(.down, from) }
+      slide(from: from, to: to, steps: 17, over: 0.28, eased: true)
+      play(0.02) { [self] in touch(.up, to) }
 
     case "computer.text":
-      guard let text = cmd["text"] as? String, !text.isEmpty else { return false }
-      UIPasteboard.general.string = text
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-        SVSendPasteShortcut()
-      }
-      return true
+      guard held.isEmpty, let text = cmd["text"] as? String, !text.isEmpty else { return .invalid }
+      paste(text)
 
-    case "computer.hotkey", "computer.press", "computer.symbolic_hotkey":
-      let key = ((cmd["key"] as? String) ?? (cmd["name"] as? String) ?? "").lowercased()
-      let keys = (cmd["keys"] as? [String])?.map { $0.lowercased() } ?? []
-      let joined = ([key] + keys).joined(separator: "+")
-      if joined.contains("home") || key == "escape" || key == "esc" || joined.contains("show_desktop") {
-        SVPressHome(); return true
-      }
-      if joined.contains("mission_control") || joined.contains("switcher") || joined.contains("app_switcher") {
-        SVOpenAppSwitcher(); return true
-      }
-      if joined.contains("lock") || joined.contains("volume_up") || joined.contains("volume_down") {
-        // Safety guard: never trigger Lock/Volume hardware keys that can invoke SOS.
-        return false
-      }
-      if (keys.contains("command") || keys.contains("cmd") || keys.contains("meta")) && keys.contains("v") {
-        SVSendPasteShortcut(); return true
-      }
-      if key == "enter" || key == "return" { SVSendASCIIKey(0x28, false); return true }
-      if key == "backspace" || key == "delete" { SVSendASCIIKey(0x2A, false); return true }
-      if key == "tab" { SVSendASCIIKey(0x2B, false); return true }
-      if key == "space" { SVSendASCIIKey(0x2C, false); return true }
-      if key.count == 1, let ch = key.unicodeScalars.first {
-        return sendSingleChar(ch)
-      }
-      return false
+    case "computer.press", "computer.hotkey", "computer.symbolic_hotkey":
+      guard let name = (cmd["key"] ?? cmd["character"] ?? cmd["name"]) as? String, press(name) else { return .invalid }
 
-    default:
-      return false
+    case "computer.hold":
+      guard let name = cmd["key"] as? String, let usage = Self.modifiers[name.lowercased()] else { return .invalid }
+      if !held.contains(usage) {
+        held.append(usage)
+        play(0.03) { [self] in key(usage, down: true) }
+      }
+
+    default: return .invalid
+    }
+    return .done
+  }
+
+  // MARK: Playback
+
+  /// Queues one step behind everything already queued, so commands that arrive together never overlap or overtake each other.
+  private func play(_ seconds: TimeInterval, _ step: @escaping () -> Void = {}) {
+    let delay = remaining, turn = generation
+    busyUntil = ProcessInfo.processInfo.systemUptime + delay + seconds
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      if self?.generation == turn { step() }
     }
   }
 
-  private func extractPoint(_ cmd: Message, xKey: String = "x", yKey: String = "y", nested: String = "point") -> (Double, Double)? {
-    if let x = cmd.num(xKey), let y = cmd.num(yKey) { return (x, y) }
-    if let raw = cmd[nested], let p = Message.decodePoint(raw) { return p }
-    if let raw = cmd["origin"], let p = Message.decodePoint(raw) { return p }
-    return nil
+  /// Cancels queued steps and lifts whatever is still pressed.
+  private func releaseAll() {
+    generation += 1
+    busyUntil = 0
+    dragging = false
+    held.removeAll()
+    if let fingerDown { touch(.up, fingerDown) }
+    keysDown.reversed().forEach { key($0, down: false) }
   }
 
-  private func extractFirstPathPoint(_ cmd: Message) -> (Double, Double)? {
-    guard let pts = cmd["points"] as? [Any], let first = pts.first else { return nil }
-    return Message.decodePoint(first)
+  private func yieldToUser() {
+    lastUserTouch = Date().timeIntervalSince1970
+    releaseAll()
+    onInterruption?()
   }
 
-  private func extractLastPathPoint(_ cmd: Message) -> (Double, Double)? {
-    guard let pts = cmd["points"] as? [Any], let last = pts.last else { return nil }
-    return Message.decodePoint(last)
+  private func release(_ name: String?) {
+    let keys = name.map { [Self.modifiers[$0.lowercased()]].compactMap { $0 } } ?? held
+    held.removeAll { keys.contains($0) }
+    if name == nil, dragging, let p = pointer {
+      dragging = false
+      play(0.03) { [self] in touch(.up, p) }
+    }
+    if !keys.isEmpty { play(0.03) { [self] in keys.reversed().forEach { key($0, down: false) } } }
   }
 
-  private func sendSingleChar(_ scalar: UnicodeScalar) -> Bool {
-    let v = scalar.value
-    if v >= 97 && v <= 122 { SVSendASCIIKey(0x04 + (v - 97), false); return true }
-    if v >= 65 && v <= 90 { SVSendASCIIKey(0x04 + (v - 65), true); return true }
-    if v >= 49 && v <= 57 { SVSendASCIIKey(0x1E + (v - 49), false); return true }
-    if v == 48 { SVSendASCIIKey(0x27, false); return true }
-    return false
+  // MARK: Touches
+
+  private func target(_ cmd: Message) -> CGPoint? {
+    let from = pointer ?? CGPoint(x: screen.videoWidth / 2, y: screen.videoHeight / 2)
+    guard let x = cmd.axis("x", from: from.x), let y = cmd.axis("y", from: from.y) else { return nil }
+    return CGPoint(x: x, y: y)
+  }
+
+  private func touch(_ phase: SVTouchPhase, _ p: CGPoint) {
+    let n = screen.normalized(p)
+    SVSendTouch(phase, n.x, n.y)
+    fingerDown = phase == .up ? nil : p
+  }
+
+  private func tap(_ p: CGPoint, hold: TimeInterval) {
+    play(hold) { [self] in touch(.down, p) }
+    play(0.08) { [self] in touch(.up, p) }
+  }
+
+  private func slide(from a: CGPoint, to b: CGPoint, steps: Int, over seconds: TimeInterval, eased: Bool = false) {
+    for i in 1...steps {
+      let t = CGFloat(i) / CGFloat(steps), k = eased ? t * t * (3 - 2 * t) : t
+      play(seconds / Double(steps)) { [self] in touch(.move, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)) }
+    }
+  }
+
+  private func ripple(at p: CGPoint, _ color: UIColor) {
+    play(0) { [self] in overlay?.showRipple(at: p, color: color) }
+  }
+
+  // MARK: Keys
+
+  private func key(_ usage: UInt32, down: Bool) {
+    SVSendKey(usage, down)
+    keysDown.removeAll { $0 == usage }
+    if down { keysDown.append(usage) }
+  }
+
+  private func stroke(_ usage: UInt32, with mods: [UInt32]) {
+    play(0.025) { [self] in mods.forEach { key($0, down: true) } }
+    play(0.045) { [self] in key(usage, down: true) }
+    play(0.03) { [self] in
+      key(usage, down: false)
+      mods.reversed().forEach { key($0, down: false) }
+    }
+  }
+
+  private func paste(_ text: String) {
+    play(0.08) { UIPasteboard.general.string = text }
+    stroke(Self.keys["v"]!, with: [Self.command])
+    play(0.25)  // let the app read the clipboard before anything else is typed
+  }
+
+  /// A key name, a single character, or a combination such as "cmd+a".
+  private func press(_ name: String) -> Bool {
+    switch name.lowercased() {
+    case "home", "escape", "esc", "show_desktop":
+      play(0.3) { SVPressHome() }
+      return true
+    case "mission_control", "app_switcher":
+      play(0.7) { SVOpenAppSwitcher() }
+      return true
+    default: break
+    }
+    var parts = name.count == 1 ? [name] : name.split(separator: "+").map(String.init)
+    guard let last = parts.popLast() else { return false }
+    var mods = parts.compactMap { Self.modifiers[$0.lowercased()] }
+    guard mods.count == parts.count else { return false }
+    if let usage = Self.keys[last.lowercased()] {
+      if last.count == 1, last != last.lowercased() { mods.append(Self.shift) }
+      stroke(usage, with: mods.filter { !held.contains($0) })
+      return true
+    }
+    // Symbols without a key of their own ("!", "，") are pasted like any other text.
+    guard last.count == 1, mods.isEmpty, held.isEmpty else { return false }
+    paste(last)
+    return true
   }
 }

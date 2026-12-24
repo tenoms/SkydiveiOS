@@ -20,9 +20,6 @@ FOUNDATION_EXPORT NSData *_Nullable SDInjectTimingNAL(NSData *annexB, uint64_t n
 
 @interface SDFrameIndex : NSObject
 @property(nonatomic, readonly) NSInteger count;
-@property(nonatomic, readonly) uint64_t startNs;
-- (void)invalidate;
-- (SDFrameStamp *)recordWidth:(NSInteger)width height:(NSInteger)height;
 - (nullable SDFrameStamp *)lookupCaptureMs:(uint64_t)captureMs;
 @end
 
@@ -37,7 +34,6 @@ FOUNDATION_EXPORT NSData *_Nullable SDInjectTimingNAL(NSData *annexB, uint64_t n
 @property(nonatomic, readonly) SDFrameIndex *frames;
 @property(nonatomic, weak, nullable) id<SDWebRTCPeerDelegate> delegate;
 @property(nonatomic, readonly) BOOL isChannelOpen;
-@property(nonatomic, readonly) uint64_t bufferedAmount;
 
 + (BOOL)isAvailable;
 - (nullable instancetype)initWithStunURL:(NSString *)stunURL;

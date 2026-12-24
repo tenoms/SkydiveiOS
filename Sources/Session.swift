@@ -1,42 +1,31 @@
 import AVFoundation
 import Foundation
-import UIKit
+import SwiftUI
 
 @MainActor final class Session: ObservableObject {
   @Published var auth: AuthCredentials? = AuthStore.load()
   @Published var status = "待机"
   @Published var response = ""
-  @Published var progress = Activity()
   @Published var active = false
   @Published var ready = false
   @Published var muted = false
-  @Published var level = 0.0
   @Published var failure: String?
   @Published var confirmText: String?
   @Published var frameCount = 0
   @Published var rttMs: Double?
-  @Published var connectionStatus = "normal"
   @Published var logs: [String] = []
   @Published var quotaText: String?
 
-  @Published var controlEnabled: Bool = UserDefaults.standard.object(forKey: "controlEnabled") == nil ? true : UserDefaults.standard.bool(forKey: "controlEnabled") {
-    didSet { UserDefaults.standard.set(controlEnabled, forKey: "controlEnabled") }
+  @AppStorage("controlEnabled") var controlEnabled = true
+  @AppStorage("showOverlay") var showOverlay = true
+  @AppStorage("speaksReplies") var speaksReplies = true {
+    didSet { if !speaksReplies { speaker.stop() } }
   }
-  @Published var showOverlay: Bool = UserDefaults.standard.object(forKey: "showOverlay") == nil ? true : UserDefaults.standard.bool(forKey: "showOverlay") {
-    didSet { UserDefaults.standard.set(showOverlay, forKey: "showOverlay") }
-  }
-  @Published var videoFPS: Int = max(1, min(15, UserDefaults.standard.object(forKey: "videoFPS") as? Int ?? 4)) {
-    didSet { UserDefaults.standard.set(videoFPS, forKey: "videoFPS") }
-  }
-  @Published var reasoningEffort: String = UserDefaults.standard.string(forKey: "reasoningEffort") ?? "medium" {
-    didSet { UserDefaults.standard.set(reasoningEffort, forKey: "reasoningEffort") }
-  }
-  @Published var instructions: String = UserDefaults.standard.string(forKey: "instructions") ?? "" {
-    didSet { UserDefaults.standard.set(instructions, forKey: "instructions") }
-  }
-  @Published var persistHistory: Bool = UserDefaults.standard.bool(forKey: "persistHistory") {
-    didSet { UserDefaults.standard.set(persistHistory, forKey: "persistHistory") }
-  }
+  @AppStorage("usesSiriVoice") var usesSiriVoice = true
+  @AppStorage("videoFPS") var videoFPS = 4
+  @AppStorage("reasoningEffort") var reasoningEffort = "medium"
+  @AppStorage("instructions") var instructions = ""
+  @AppStorage("persistHistory") var persistHistory = false
 
   private var client: SkydiveClient?
   private var capture: ScreenCapture?
@@ -44,12 +33,50 @@ import UIKit
   private var actions: PhoneActions?
   private var overlay: GlobalOverlay?
   private let keepAlive = AudioKeepAlive()
+  private let speaker = Speaker()
   private var confirmID: String?
+  private var taskTitle = ""
+  private var noteTimer: Timer?
+  private static let clock: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm:ss"
+    return f
+  }()
 
   func log(_ msg: String) {
-    let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-    logs.insert("[\(f.string(from: Date()))] \(msg)", at: 0)
+    logs.insert("[\(Self.clock.string(from: Date()))] \(msg)", at: 0)
     if logs.count > 60 { logs.removeLast() }
+  }
+
+  /// Shows the same status in the app and on the floating pill. A timed note gives way to the resting status.
+  private func show(_ text: String, _ color: UIColor = .systemCyan, for seconds: Double? = nil) {
+    status = text
+    overlay?.updateStatus(text, dotColor: color)
+    noteTimer?.invalidate()
+    noteTimer = seconds.map { Timer.scheduledTimer(withTimeInterval: $0, repeats: false) { [weak self] _ in
+      DispatchQueue.main.async { self?.showResting() }
+    } }
+  }
+
+  private func showResting() {
+    guard ready else { return }
+    if !taskTitle.isEmpty { show(taskTitle) }
+    else if muted { show("麦克风已静音", .systemGray) }
+    else { show("正在聆听") }
+  }
+
+  private func say(_ text: String) {
+    guard speaksReplies else { return }
+    speaker.usesSiri = usesSiriVoice
+    speaker.onVoice = { [weak self] in self?.log("播报：\($0)") }
+    speaker.say(text)
+  }
+
+  func previewVoice() {
+    // Without a session the silent switch would mute it.
+    if !active { try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers) }
+    speaker.stop()
+    say("你好，我会用这个声音把结果念给你听。")
   }
 
   func importAuth(_ raw: String) throws {
@@ -107,19 +134,18 @@ import UIKit
     response = ""
     frameCount = 0
     rttMs = nil
-    progress = Activity()
-    status = "正在连接…"
+    taskTitle = ""
     log("启动语音会话 \(screen.videoWidth)x\(screen.videoHeight) control=\(controlEnabled)")
 
-    let ov = showOverlay ? GlobalOverlay(screen: screen) : nil
-    ov?.show()
-    ov?.updateStatus("正在连接…", dotColor: .systemYellow)
-    overlay = ov
+    overlay = showOverlay ? GlobalOverlay(screen: screen) : nil
+    show("正在连接…", .systemYellow)
 
-    let act = PhoneActions(screen: screen, control: controlEnabled, overlay: ov)
+    let act = PhoneActions(screen: screen, control: controlEnabled, overlay: overlay)
     act.onInterruption = { [weak self] in
-      self?.status = "已让你先操作"
-      self?.overlay?.updateStatus("已让你先操作", dotColor: .systemOrange)
+      guard let self else { return }
+      self.speaker.stop()  // touching the screen also cuts the assistant short
+      guard !self.taskTitle.isEmpty else { return }
+      self.show("已让你先操作", .systemOrange, for: 2)
     }
     actions = act
 
@@ -154,7 +180,7 @@ import UIKit
     do {
       try c.launch(screen: screen, control: controlEnabled,
                    instructions: instructions, reasoningEffort: reasoningEffort,
-                   persistHistory: persistHistory)
+                   persistHistory: persistHistory, speaksReplies: speaksReplies)
     } catch {
       stop(error: (error as? AppError)?.text ?? error.localizedDescription)
     }
@@ -162,45 +188,35 @@ import UIKit
 
   func toggleMic() {
     guard active, ready else { return }
-    if muted {
-      startMic()
-    } else {
-      voice?.stop()
-      voice = nil
-      muted = true
-      level = 0
-      client?.setMuted(true)
-      keepAlive.activatePlaybackOnly()
-      status = "麦克风已静音"
-      overlay?.updateStatus("麦克风已静音", dotColor: .systemGray)
-    }
+    muted ? startMic() : stopMic()
+  }
+
+  private func stopMic() {
+    voice?.stop()
+    voice = nil
+    muted = true
+    client?.setMuted(true)
+    keepAlive.activatePlaybackOnly()
+    showResting()
   }
 
   private func startMic() {
     do {
       try keepAlive.activatePlayAndRecord()
       let v = VoiceInput()
-      var lastMicLog = 0.0
-      try v.start { [weak self, weak v] data, power in
+      try v.start { [weak self, weak v] data in
         DispatchQueue.main.async {
-          guard let self, let v, self.voice === v else { return }
-          self.client?.audio(data, level: power)
-          self.level = max(power, self.level * 0.85)
-          let now = ProcessInfo.processInfo.systemUptime
-          if now - lastMicLog > 3.0 {
-            lastMicLog = now
-            self.log(String(format: "麦克风运行中 level=%.2f", power))
-          }
+          guard let self, let v, self.voice === v, !self.speaker.isEchoing else { return }
+          self.client?.audio(data)
         }
       }
       voice = v
       muted = false
       client?.setMuted(false)
-      status = "正在聆听"
-      overlay?.updateStatus("正在聆听", dotColor: .systemCyan)
+      showResting()
     } catch {
-      muted = true
       log("麦克风启动失败：\(error.localizedDescription)")
+      stopMic()
     }
   }
 
@@ -209,13 +225,14 @@ import UIKit
     confirmID = nil
     confirmText = nil
     client?.answer(id: id, status: allow ? "succeeded" : "failed")
-    if !allow { stop() }
+    allow ? showResting() : stop()
   }
 
   func clearAnnotations() { overlay?.clearAnnotations() }
 
   func stop(error: String? = nil) {
-    let wasActive = active
+    let wasActive = active, wasReady = ready
+    speaker.stop()
     voice?.stop(); voice = nil
     capture?.stop(); capture = nil
     actions?.stop(); actions = nil
@@ -225,13 +242,14 @@ import UIKit
     active = false
     ready = false
     muted = false
-    level = 0
     confirmID = nil
     confirmText = nil
+    noteTimer?.invalidate()
     status = error == nil ? "已停止" : "连接出错"
     if let error {
       failure = error
       log("错误：\(error)")
+      if wasReady { say(error) }  // the user may well be looking at another app
     } else if wasActive {
       log("会话已结束")
       refreshQuota()
@@ -239,19 +257,15 @@ import UIKit
   }
 
   private func handle(_ msg: Message) {
+    let id = msg["id"] as? String ?? "", command = msg["command"] as? Message ?? [:]
     switch msg["kind"] as? String {
     case "event":
       switch msg["name"] as? String {
-      case "offer.sent": status = "建立会话…"
-      case "channel.open": status = "数据通道已开"
-      case "computer.safety.started":
-        status = "安全检查"
-        overlay?.updateStatus("安全检查", dotColor: .systemOrange)
-      case "computer.safety.finished", "computer.stop":
-        status = muted ? "处理中" : "正在聆听"
-        overlay?.updateStatus(status, dotColor: .systemCyan)
-      case "computer.hangup":
-        stop()
+      case "offer.sent": show("建立会话…", .systemYellow)
+      case "channel.open": show("数据通道已开", .systemYellow)
+      case "computer.safety.started": show("安全检查", .systemOrange)
+      case "computer.safety.finished", "computer.stop": if noteTimer?.isValid != true { showResting() }
+      case "computer.hangup": stop()
       default: break
       }
 
@@ -261,85 +275,64 @@ import UIKit
       startMic()
 
     case "connection":
-      if let s = msg["status"] as? String { connectionStatus = s }
-      if let r = msg["rtt_ms"] as? Double { rttMs = r }
-      if let f = msg["frames"] as? Int { frameCount = f }
+      rttMs = msg["rtt_ms"] as? Double ?? rttMs
+      frameCount = msg["frames"] as? Int ?? frameCount
 
     case "activity":
       let title = msg["title"] as? String ?? ""
-      let working = msg["active"] as? Bool ?? !title.isEmpty
-      if working { actions?.beginTask() }
-      progress.update(title, active: working)
-      if !title.isEmpty {
-        status = title
-        overlay?.updateStatus(title, dotColor: .systemCyan)
+      if msg["active"] as? Bool == true {
+        guard title != taskTitle else { return }
+        taskTitle = title
         log("任务：\(title)")
+        showResting()
+      } else {
+        if title != taskTitle { say(title) }  // a new title at the end states the outcome
+        taskTitle = ""
+        log("任务结束：\(title.isEmpty ? "已完成" : title)")
+        show(title.isEmpty ? "已完成" : title, .systemGreen, for: 3)
       }
 
     case "reply":
-      if let txt = msg["text"] as? String {
-        response = txt
-        log("回复：\(txt)")
-      }
+      response = msg["text"] as? String ?? ""
+      log("回复：\(response)")
 
-    case "submitted":
-      status = muted ? "正在处理" : "正在聆听"
-
-    case "preview":
-      if let id = msg["id"] as? String, let cmd = msg["command"] as? Message {
-        _ = overlay?.applyAnnotation(cmd, id: id, preview: true)
-      }
-
-    case "discard":
-      if let id = msg["id"] as? String { overlay?.discardAnnotation(id) }
-
-    case "command":
-      guard let id = msg["id"] as? String, let cmd = msg["command"] as? Message else { return }
-      let name = cmd["type"] as? String ?? ""
-      if name == "computer.annotations.clear" {
-        overlay?.clearAnnotations()
-        client?.answer(id: id, status: "succeeded")
-        return
-      }
-      if name == "computer.sleep" || name == "computer.wait" {
-        client?.answer(id: id, status: "succeeded")
-        return
-      }
-      if name.hasPrefix("computer.ink") || ["computer.label", "computer.box", "computer.line", "computer.rect", "computer.circle", "computer.arrow", "computer.arc", "computer.polyline", "computer.platter", "computer.fill"].contains(name) {
-        if let text = cmd["text"] as? String, !text.isEmpty {
-          response = text
-          log("标注文字：\(text)")
-        }
-        let ok = overlay?.applyAnnotation(cmd, id: id, preview: false) ?? false
-        client?.answer(id: id, status: ok ? "succeeded" : "failed", code: ok ? nil : "invalid_command")
-        if ok { progress.observe(cmd) }
-        return
-      }
-      if name == "computer.confirm" {
-        confirmID = id
-        confirmText = (cmd["message"] ?? cmd["question"] ?? cmd["text"]) as? String ?? "确认继续执行此操作？"
-        overlay?.updateStatus("等待确认", dotColor: .systemOrange)
-        return
-      }
-      if name == "computer.confirm.cancel" {
-        confirmID = nil; confirmText = nil
-        client?.answer(id: id, status: "succeeded")
-        return
-      }
-      let ok = actions?.execute(cmd, captured: (msg["captured"] as? Double) ?? Date().timeIntervalSince1970) ?? false
-      if !ok && actions?.interrupted == true {
-        client?.answer(id: id, status: "skipped", code: "stale_context")
-        log("用户接手，已跳过 \(name)")
-      } else {
-        client?.answer(id: id, status: ok ? "succeeded" : "failed", code: ok ? nil : "invalid_command")
-        if ok { progress.observe(cmd) }
-        log("动作 \(name) => \(ok ? "OK" : "SKIP")")
-      }
-
-    case "error":
-      stop(error: msg["text"] as? String ?? "连接错误")
-
+    case "preview": _ = overlay?.annotate(command, id: id, preview: true)
+    case "discard": overlay?.discardDraft(id)
+    case "command": run(command, id: id, captured: msg["captured"] as? Double ?? 0)
+    case "error": stop(error: msg["text"] as? String ?? "连接错误")
     default: break
+    }
+  }
+
+  private func run(_ command: Message, id: String, captured: Double) {
+    let name = command["type"] as? String ?? ""
+    if InkCanvas.handles(name) {
+      let text = command["text"] as? String ?? ""
+      let ok = overlay?.annotate(command, id: id) ?? (speaksReplies && !text.isEmpty)
+      if !text.isEmpty {
+        response = text
+        log("标注文字：\(text)")
+        if ok { say(text) }
+      }
+      client?.answer(id: id, status: ok ? "succeeded" : "failed", held: actions?.heldModifiers ?? [])
+    } else if name == "computer.confirm" {
+      confirmID = id
+      confirmText = (command["message"] ?? command["question"] ?? command["text"]) as? String ?? "确认继续执行此操作？"
+      show("等待确认", .systemOrange)
+      say("需要你确认。\(confirmText ?? "")")
+    } else if name == "computer.confirm.cancel" {
+      confirmID = nil
+      confirmText = nil
+      client?.answer(id: id, status: "succeeded")
+      showResting()
+    } else if let actions {
+      let outcome = actions.execute(command, captured: captured)
+      log(outcome == .stale ? "用户接手，已跳过 \(name)" : "动作 \(name) => \(outcome == .done ? "OK" : "SKIP")")
+      // Report back once the gesture has really finished playing.
+      let held = actions.heldModifiers
+      DispatchQueue.main.asyncAfter(deadline: .now() + actions.remaining) { [weak client] in
+        client?.answer(id: id, status: outcome.rawValue, held: held)
+      }
     }
   }
 }

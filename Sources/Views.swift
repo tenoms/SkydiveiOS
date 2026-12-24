@@ -85,8 +85,7 @@ struct ContentView: View {
           .font(.caption).foregroundColor(.red).frame(maxWidth: .infinity, alignment: .leading)
       }
     }
-    .padding(14)
-    .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemGroupedBackground)))
+    .card()
   }
 
   private var actionBar: some View {
@@ -109,6 +108,13 @@ struct ContentView: View {
             .frame(maxWidth: .infinity).padding(.vertical, 10)
         }
         .buttonStyle(.bordered)
+        Button {
+          session.speaksReplies.toggle()
+        } label: {
+          Image(systemName: session.speaksReplies ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 24).padding(.vertical, 10)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(session.speaksReplies ? "关闭语音播报" : "开启语音播报")
         Button {
           session.clearAnnotations()
         } label: {
@@ -154,8 +160,7 @@ struct ContentView: View {
       Text(session.response).font(.callout)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(12)
-    .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemGroupedBackground)))
+    .card()
   }
 
   private var quickDiagCard: some View {
@@ -164,11 +169,8 @@ struct ContentView: View {
       HStack(spacing: 8) {
         Button("抓一帧测试") {
           DispatchQueue.global(qos: .userInitiated).async {
-            var dirty = 0
-            let pb = SVCaptureScreenPixelBuffer(360, 780, false, &dirty)
-            DispatchQueue.main.async {
-              session.log("抓屏结果: \(pb != nil ? "OK" : "FAIL") dirty=\(dirty)")
-            }
+            let frame = SVCaptureScreenPixelBuffer(360, 780, false)
+            DispatchQueue.main.async { session.log("抓屏结果: \(frame != nil ? "OK" : "FAIL")") }
           }
         }.buttonStyle(.bordered).font(.caption)
         Button("返回桌面") {
@@ -180,8 +182,7 @@ struct ContentView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(12)
-    .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemGroupedBackground)))
+    .card()
   }
 
   private var logCard: some View {
@@ -194,14 +195,13 @@ struct ContentView: View {
       if session.logs.isEmpty {
         Text("暂无日志").font(.caption2).foregroundColor(.secondary)
       } else {
-        ForEach(session.logs.prefix(16), id: \.self) { line in
+        ForEach(Array(session.logs.prefix(16).enumerated()), id: \.offset) { _, line in
           Text(line).font(.system(size: 11, design: .monospaced)).foregroundColor(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
     }
-    .padding(12)
-    .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemGroupedBackground)))
+    .card()
   }
 
   private var authSheet: some View {
@@ -263,12 +263,22 @@ struct ContentView: View {
   private var settingsSheet: some View {
     NavigationView {
       Form {
+        Section {
+          Toggle("语音播报回复", isOn: $session.speaksReplies)
+          if session.speaksReplies {
+            Toggle("使用 Siri 的声音", isOn: $session.usesSiriVoice)
+            Button("试听") { session.previewVoice() }
+          }
+        } footer: {
+          Text("朗读助手的回答、任务结果和确认请求。外放播报时麦克风会暂停，触摸屏幕可打断；戴耳机时可以直接插话。声音与系统「设置 → Siri 与搜索 → Siri 声音」一致，不可用时自动改用系统嗓音。语音只在本机合成，不留在系统缓存里。")
+        }
         Section(header: Text("控制与画面")) {
           Toggle("允许操作手机（点击/滑动/输入）", isOn: $session.controlEnabled)
           Toggle("显示全局悬浮状态与标注层", isOn: $session.showOverlay)
           Picker("采集帧率", selection: $session.videoFPS) {
             Text("3 FPS（省电）").tag(3)
-            Text("6 FPS（推荐）").tag(6)
+            Text("4 FPS（默认）").tag(4)
+            Text("6 FPS").tag(6)
             Text("10 FPS（流畅）").tag(10)
           }
           Picker("推理强度", selection: $session.reasoningEffort) {
@@ -284,11 +294,26 @@ struct ContentView: View {
         }
         Section(header: Text("历史")) {
           Toggle("保存本机任务历史（SQLite）", isOn: $session.persistHistory)
+          NavigationLink("最近任务") {
+            List(HistoryStore()?.recentTasks() ?? [], id: \.id) { task in
+              VStack(alignment: .leading) {
+                Text(task.title)
+                Text(task.time, style: .date).font(.caption).foregroundColor(.secondary)
+              }
+            }
+            .navigationTitle("最近任务")
+          }
           Button("清空历史记录", role: .destructive) { HistoryStore()?.clear() }
         }
       }
       .navigationTitle("设置")
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showSettings = false } } }
     }
+  }
+}
+
+private extension View {
+  func card() -> some View {
+    padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemGroupedBackground)))
   }
 }

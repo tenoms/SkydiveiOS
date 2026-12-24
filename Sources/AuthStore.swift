@@ -11,8 +11,11 @@ struct AuthCredentials: Equatable {
 }
 
 enum AuthStore {
-  private static let service = "io.github.tenoms.skydive-ios"
-  private static let account = "codex-auth-json"
+  private static let query: [String: Any] = [
+    kSecClass as String: kSecClassGenericPassword,
+    kSecAttrService as String: "io.github.tenoms.skydive-ios",
+    kSecAttrAccount as String: "codex-auth-json",
+  ]
 
   private static var fallbackURL: URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -40,19 +43,9 @@ enum AuthStore {
       throw AppError("无法识别登录态。请粘贴完整的 ~/.codex/auth.json 内容或有效的 access_token。")
     }
     // Store normalized JSON in Keychain when available, with file fallback for unsandboxed TrollStore builds.
-    var payload: [String: Any] = ["tokens": ["access_token": creds.accessToken]]
-    if let aid = creds.accountID {
-      var t = payload["tokens"] as! [String: Any]
-      t["account_id"] = aid
-      payload["tokens"] = t
-    }
-    let encoded = try JSONSerialization.data(withJSONObject: payload, options: [])
-
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-    ]
+    var tokens = ["access_token": creds.accessToken]
+    tokens["account_id"] = creds.accountID
+    let encoded = try JSONSerialization.data(withJSONObject: ["tokens": tokens])
     SecItemDelete(query as CFDictionary)
     var add = query
     add[kSecValueData as String] = encoded
@@ -68,15 +61,9 @@ enum AuthStore {
   }
 
   static func load() -> AuthCredentials? {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne,
-    ]
+    let search = query.merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
     var item: CFTypeRef?
-    if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+    if SecItemCopyMatching(search as CFDictionary, &item) == errSecSuccess,
        let data = item as? Data, let creds = parse(data) {
       return creds
     }
@@ -87,11 +74,6 @@ enum AuthStore {
   }
 
   static func clear() {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-    ]
     SecItemDelete(query as CFDictionary)
     try? FileManager.default.removeItem(at: fallbackURL)
   }

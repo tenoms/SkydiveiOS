@@ -1,9 +1,5 @@
 import AVFoundation
 import CoreVideo
-import Foundation
-import os.log
-
-private let mediaLog = OSLog(subsystem: "io.github.tenoms.skydive-ios", category: "media")
 
 final class ScreenCapture {
   private let queue = DispatchQueue(label: "io.github.tenoms.skydive-ios.capture", qos: .userInitiated)
@@ -13,8 +9,6 @@ final class ScreenCapture {
   private let onPixelBuffer: (CVPixelBuffer) -> Void
   private var stopped = false
   private var lastEmitNs: UInt64 = 0
-  private var emitted = 0
-  private var missed = 0
 
   init(screen: PhoneScreen, fps: Int = 6, onPixelBuffer: @escaping (CVPixelBuffer) -> Void) {
     self.screen = screen
@@ -30,23 +24,11 @@ final class ScreenCapture {
     t.setEventHandler { [weak self] in
       guard let self, !self.stopped else { return }
       let nowNs = DispatchTime.now().uptimeNanoseconds
-      let forceEmit = (nowNs - self.lastEmitNs) > 1_000_000_000
-      var dirty: Int = -1
-      if let pb = SVCaptureScreenPixelBuffer(self.screen.videoWidth, self.screen.videoHeight, !forceEmit, &dirty) {
-        self.lastEmitNs = nowNs
-        self.emitted += 1
-        if self.emitted == 1 || self.emitted % 20 == 0 {
-          os_log("[SkydiveiOS] CAPTURE emitted=%d missed=%d dirty=%d size=%dx%d", log: mediaLog, type: .default,
-                 self.emitted, self.missed, dirty, self.screen.videoWidth, self.screen.videoHeight)
-        }
-        self.onPixelBuffer(pb)
-      } else {
-        self.missed += 1
-        if self.missed == 1 || self.missed % 20 == 0 {
-          os_log("[SkydiveiOS] CAPTURE_SKIP emitted=%d missed=%d dirty=%d", log: mediaLog, type: .default,
-                 self.emitted, self.missed, dirty)
-        }
-      }
+      // A still screen is resent once a second so the assistant always has a recent frame to act on.
+      let still = nowNs - self.lastEmitNs <= 1_000_000_000
+      guard let frame = SVCaptureScreenPixelBuffer(self.screen.videoWidth, self.screen.videoHeight, still) else { return }
+      self.lastEmitNs = nowNs
+      self.onPixelBuffer(frame)
     }
     timer = t
     t.resume()
@@ -105,9 +87,8 @@ final class AudioKeepAlive {
 
 final class VoiceInput {
   private let engine = AVAudioEngine()
-  private var noiseFloor = 0.008, level = 0.0
 
-  func start(_ send: @escaping (Data, Double) -> Void) throws {
+  func start(_ send: @escaping (Data) -> Void) throws {
     let node = engine.inputNode
     let format = node.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0,
@@ -115,7 +96,7 @@ final class VoiceInput {
           let conv = AVAudioConverter(from: format, to: out) else {
       throw AppError("无法初始化麦克风输入。")
     }
-    node.installTap(onBus: 0, bufferSize: 960, format: format) { [weak self] buffer, _ in
+    node.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in
       let cap = AVAudioFrameCount(ceil(Double(buffer.frameLength) * out.sampleRate / format.sampleRate) + 32)
       guard let res = AVAudioPCMBuffer(pcmFormat: out, frameCapacity: cap) else { return }
       var used = false, err: NSError?
@@ -124,18 +105,7 @@ final class VoiceInput {
         used = true; st.pointee = .haveData; return buffer
       }
       guard err == nil, let ch = res.int16ChannelData, res.frameLength > 0 else { return }
-      let count = Int(res.frameLength)
-      var sum = 0.0
-      for i in 0..<count { let v = Double(ch[0][i]) / 32768.0; sum += v * v }
-      let rms = sqrt(sum / Double(count))
-      var env = min(1, rms * 10)
-      if let self {
-        self.noiseFloor = rms < self.noiseFloor ? self.noiseFloor * 0.92 + rms * 0.08 : min(0.05, self.noiseFloor * 0.998 + rms * 0.002)
-        let target = min(1, max(0, (rms - self.noiseFloor * 1.4) * 14))
-        self.level += (target - self.level) * (target > self.level ? 0.55 : 0.16)
-        env = self.level
-      }
-      send(Data(bytes: ch[0], count: count * 2), env)
+      send(Data(bytes: ch[0], count: Int(res.frameLength) * 2))
     }
     engine.prepare()
     try engine.start()

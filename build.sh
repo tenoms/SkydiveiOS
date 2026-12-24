@@ -11,6 +11,7 @@ fi
 
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 stage=$(mktemp -d .build/pack.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
 app="$stage/Payload/SkydiveiOS.app"
 mkdir -p "$app/Frameworks"
 
@@ -19,15 +20,15 @@ ditto "$fw_src" "$app/Frameworks/LiveKitWebRTC.framework"
 rm -rf "$app/Frameworks/LiveKitWebRTC.framework/Versions/A/_CodeSignature" "$app/Frameworks/LiveKitWebRTC.framework/.version"
 ldid -S "$app/Frameworks/LiveKitWebRTC.framework/LiveKitWebRTC"
 
-xcrun -sdk iphoneos clang -fobjc-arc -arch arm64 -isysroot "$sdk" -miphoneos-version-min="$MIN_IOS" -O2 \
-    -c Sources/WebRTCShim.m -o "$stage/WebRTCShim.o"
-xcrun -sdk iphoneos clang -fobjc-arc -arch arm64 -isysroot "$sdk" -miphoneos-version-min="$MIN_IOS" -O2 \
-    -c Sources/DeviceSPI.m -o "$stage/DeviceSPI.o"
+for unit in WebRTCShim DeviceSPI SiriVoice; do
+    xcrun -sdk iphoneos clang -fobjc-arc -arch arm64 -isysroot "$sdk" -miphoneos-version-min="$MIN_IOS" -O2 \
+        -c "Sources/$unit.m" -o "$stage/$unit.o"
+done
 
 xcrun -sdk iphoneos swiftc -swift-version 5 -parse-as-library \
     -sdk "$sdk" -target "arm64-apple-ios$MIN_IOS" -O \
     -import-objc-header Sources/SkydiveiOS-Bridging-Header.h \
-    Sources/*.swift "$stage/WebRTCShim.o" "$stage/DeviceSPI.o" \
+    Sources/*.swift "$stage"/*.o \
     -lsqlite3 \
     -framework UIKit -framework SwiftUI -framework Foundation -framework Security \
     -framework AVFoundation -framework CoreVideo -framework CoreMedia \
@@ -42,7 +43,6 @@ ldid -Sentitlements.plist "$app/SkydiveiOS"
 
 rm -f SkydiveiOS.tipa
 (cd "$stage" && zip -qr "$OLDPWD/SkydiveiOS.tipa" Payload)
-rm -rf "$stage"
 
 ls -lh SkydiveiOS.tipa
 echo "Built: $PWD/SkydiveiOS.tipa"
