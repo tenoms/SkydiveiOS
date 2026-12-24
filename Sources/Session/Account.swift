@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// A ChatGPT sign-in taken over from Codex on the Mac.
-struct Account: Identifiable {
+struct Account: Hashable, Identifiable {
   let token: String, workspace: String?
   /// Read from the token, without checking it: this only serves to tell accounts apart. One person may have several workspaces.
   let id: String, name: String, plan: String, expiry: Date?
@@ -85,6 +85,13 @@ struct Accounts {
   mutating func add(_ account: Account) {
     if let i = all.firstIndex(where: { $0.id == account.id }) { all[i] = account } else { all.append(account) }
     choice = account.id
+  }
+  /// Puts an edited account in the place of the old one. If it is now the same as another one here, the two become one.
+  mutating func replace(_ old: Account, with new: Account) {
+    let isCurrent = current?.id == old.id
+    all.removeAll { $0.id == new.id && $0.id != old.id }
+    if let i = all.firstIndex(where: { $0.id == old.id }) { all[i] = new }
+    if isCurrent { choice = new.id }
   }
   mutating func use(_ account: Account) { choice = account.id }
   mutating func remove(_ account: Account) { all.removeAll { $0.id == account.id } }

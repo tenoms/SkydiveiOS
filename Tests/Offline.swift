@@ -350,6 +350,16 @@ import UIKit
     let renewed = Account(["access_token": token("anna", "home", note: "renewed")])!
     accounts.add(renewed)
     precondition(accounts.all.count == 3 && accounts.all[0].token == renewed.token && accounts.current?.id == whole.id)
+    // Editing one keeps its place, and the choice.
+    accounts.use(accounts.all[2])
+    accounts.replace(renewed, with: whole)
+    precondition(accounts.all.count == 3 && accounts.all[0].token == whole.token && accounts.current?.name == "ben@example.com")
+    // It may become somebody else, or the same as another one. Nobody is listed twice.
+    var edited = accounts
+    edited.replace(edited.all[2], with: Account(["access_token": token("dora", "home")])!)
+    precondition(edited.all.count == 3 && edited.current?.name == "dora@example.com")
+    edited.replace(edited.all[2], with: whole)
+    precondition(edited.all.map(\.workspace) == ["work", "home"] && edited.current?.id == whole.id)
     // The choice survives a restart. Without the chosen one, the first takes over.
     accounts.use(accounts.all[1])
     try! accounts.save()

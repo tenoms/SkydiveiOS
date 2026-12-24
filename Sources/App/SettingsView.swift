@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct SettingsView: View {
-  enum Page: Identifiable {
-    case overview, accounts, diagnostics
+  enum Page: Hashable, Identifiable {
+    case overview, accounts, account(Account), diagnostics
     var id: Self { self }
   }
 
@@ -58,7 +58,12 @@ struct SettingsView: View {
       .navigationDestination(for: Page.self) { page in
         switch page {
         case .overview: EmptyView()
-        case .accounts: AccountsView(session: session) { dismiss() }
+        case .accounts: AccountsView(session: session) { path.append(.account($0)) } onFirst: { dismiss() }
+        case let .account(account):
+          AccountEditor(account: account, token: account.token, workspace: account.workspace ?? "") {
+            session.replace(account, with: $0)
+            if start == page { dismiss() } else { path.removeLast() }  // back to where the user came from
+          }
         case .diagnostics: DiagnosticsView(session: session)
         }
       }

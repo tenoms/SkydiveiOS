@@ -3,6 +3,7 @@ import SwiftUI
 /// The accounts on this phone: tap to switch, swipe to remove, and add more below.
 struct AccountsView: View {
   @ObservedObject var session: Session
+  let onEdit: (Account) -> Void
   let onFirst: () -> Void  // the first account is all it takes to begin
   @State private var problem: String?
   @State private var showFiles = false
@@ -14,6 +15,11 @@ struct AccountsView: View {
         Section {
           ForEach(session.accounts.all) { account in
             Button { session.use(account) } label: { row(account) }
+              .overlay(alignment: .topTrailing) {
+                Button { onEdit(account) } label: { Image(systemName: "square.and.pencil").frame(width: 44, height: 50).contentShape(Rectangle()) }
+                  .foregroundColor(.azure).offset(x: 11).accessibilityLabel("编辑 \(account.name)")
+              }
+              .buttonStyle(.borderless)  // or a tap anywhere in the row would press both
               .swipeActions { Button("移除") { removing = account }.tint(.ripcord) }
           }
         } footer: {
@@ -53,6 +59,7 @@ struct AccountsView: View {
         Spacer(minLength: 0)
         if account.id == session.account?.id { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundColor(.azure).accessibilityLabel("正在使用") }
       }
+      .padding(.trailing, 33)  // for the button that edits
       if !account.isExpired, let quota = session.quotas[account.id] { gauges(quota) }
     }
     .foregroundColor(.words).padding(.vertical, 6)
@@ -88,6 +95,46 @@ struct AccountsView: View {
       UINotificationFeedbackGenerator().notificationOccurred(.error)
       problem = error.localizedDescription
     }
+  }
+}
+
+/// The parts of a sign-in, just as they are in auth.json, to change one by one.
+struct AccountEditor: View {
+  let account: Account
+  @State var token: String
+  @State var workspace: String
+  let onSave: (Account) -> Void
+
+  /// What the fields amount to, if that is a sign-in.
+  private var edited: Account? { Account(Data(token.utf8)).flatMap { Account(["access_token": $0.token, "account_id": workspace.trimmed]) } }
+
+  var body: some View {
+    let edited = edited
+    PageForm(title: "编辑账号") {
+      Section {
+        // A TextField this long would not take the focus, and an editor of its own would stretch the row to the length of the text.
+        Color.clear.frame(height: 180).overlay { TextEditor(text: $token).scrollContentBackground(.hidden) }
+      } header: {
+        HStack {
+          Text("access_token")
+          Spacer()
+          Button("粘贴") { token = UIPasteboard.general.string ?? token }.foregroundColor(.azure)
+        }
+        .textCase(nil)
+      } footer: {
+        Text(edited.map(standing) ?? "这不是有效的 access_token。").foregroundColor(edited?.isExpired == false ? .secondary : .ripcord)
+      }
+      Section { TextField("留空就从 access_token 里读取", text: $workspace) } header: { Text("account_id").textCase(nil) }
+    }
+    .font(.footnote.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.asciiCapable)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) { Button("保存") { edited.map(onSave) }.disabled(edited == nil || edited == account) }
+    }
+  }
+
+  private func standing(of account: Account) -> String {
+    guard let expiry = account.expiry else { return account.name }
+    return "\(account.name)，" + (account.isExpired ? "已过期" : "有效期到 " + expiry.formatted(.dateTime.month().day().hour().minute()))
   }
 }
 

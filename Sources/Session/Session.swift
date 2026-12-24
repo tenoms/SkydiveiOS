@@ -44,7 +44,7 @@ import SwiftUI
   func start() {
     guard !now.active else { return }
     guard let account else { return now.failure = "请先导入账号。" }
-    guard !account.isExpired else { return now.failure = "\(account.name) 的登录已过期，请重新导入。" }
+    guard !account.isExpired else { return now.failure = "\(account.name) 的登录已过期，请更新。" }
     (now.active, now.failure, now.dive, now.rttMs) = (true, nil, Dive(), nil)
     guard outlivesApp, !Outpost.isHere else {
       do { call = try Call(self, account) } catch { stop(error: error.localizedDescription) }
@@ -177,13 +177,19 @@ import SwiftUI
     keepAccounts()
   }
 
+  func replace(_ old: Account, with new: Account) {
+    accounts.replace(old, with: new)
+    keepAccounts()
+    refreshQuotas()
+  }
+
   func remove(_ account: Account) {
     accounts.remove(account)
     keepAccounts()
   }
 
   private func keepAccounts() {
-    now.failure = nil  // it was about the other account
+    now.failure = nil  // it was about the account as it was before
     do { try accounts.save() } catch { now.failure = "账号没能存下来：\(error.localizedDescription)" }
   }
 
@@ -195,7 +201,7 @@ import SwiftUI
 
   /// How an account is doing, such as "63%，23:10 重置". Short enough for a menu, which would cut off the time.
   func standing(of account: Account) -> String {
-    if account.isExpired { return "登录已过期，请重新导入" }
+    if account.isExpired { return "登录已过期，请更新" }
     return quotas[account.id].map { [$0.tightest.isEmpty ? "已用完" : $0.tightest.percent, $0.tightest.reset].compactMap { $0 }.joined(separator: "，") } ?? account.plan
   }
 }

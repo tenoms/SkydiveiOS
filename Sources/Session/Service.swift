@@ -26,7 +26,7 @@ import UIKit
                                        ["Content-Type": "application/json", "User-Agent": "Skydive/1.0 (macOS) SkydiveEvents/1"])
     } catch { throw issue("连接失败：\(error.localizedDescription)") }
     guard status == 201 else {
-      let notes = [401: "这个账号的登录已过期，请重新导入。", 403: "这个账号没有 Skydive 权限。", 429: "这个账号的额度用完了。"]
+      let notes = [401: "这个账号的登录已失效，请在「设置 → 账号」里更新。", 403: "这个账号没有 Skydive 权限。", 429: "这个账号的额度用完了。"]
       guard let note = notes[status] else { throw issue("连接失败 (HTTP \(status))。") }
       throw issue(note + (settings.accounts.all.count > 1 ? "可以点左上角换一个账号。" : ""))
     }

@@ -76,13 +76,14 @@ import SwiftUI
   /// With the percentage used and the hours until the reset, for the short window and for the week.
   private static let people: [(name: String, plan: String, short: (Double, Double), week: (Double, Double))] = [
     ("anna@example.com", "pro", (37, 1.5), (20, 80)), ("studio@example.com", "team", (100, 3), (65, 50)), ("ben@example.com", "plus", (59, 4), (92, 26)),
+    ("carl@example.com", "plus", (0, 0), (0, 0)),  // whose sign-in has expired
   ]
 
   static var accounts: Accounts {
     var accounts = Accounts()
     for person in people.reversed() {
-      let claims: Message = ["https://api.openai.com/profile": ["email": person.name], "https://api.openai.com/auth": ["chatgpt_plan_type": person.plan]]
-      accounts.add(Account(["access_token": "e30.\(claims.json.base64EncodedString()).preview"])!)
+      let claims: Message = ["exp": Date(timeIntervalSinceNow: person.name.hasPrefix("carl") ? -3600 : 8 * 86_400).timeIntervalSince1970, "https://api.openai.com/profile": ["email": person.name], "https://api.openai.com/auth": ["chatgpt_plan_type": person.plan]]
+      accounts.add(Account(["access_token": "eyJhbGciOiJub25lIn0.\(claims.json.base64EncodedString()).\(String(repeating: "preview", count: 200))", "account_id": "workspace-of-\(person.name.prefix(4))"])!)
     }
     return accounts
   }

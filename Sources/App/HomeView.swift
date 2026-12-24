@@ -79,6 +79,12 @@ struct HomeView: View {
     }
   }
 
+  /// Where to go for a sign-in that works, if there is none.
+  private var missing: SettingsView.Page? {
+    guard let account = session.account else { return .accounts }
+    return account.isExpired ? .account(account) : nil
+  }
+
   private var takeoff: some View {
     VStack(alignment: .leading, spacing: 0) {
       Group {
@@ -104,12 +110,12 @@ struct HomeView: View {
   private var jump: some View {
     Button {
       UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-      session.account == nil ? settings = .accounts : session.start()
+      if let missing { settings = missing } else { session.start() }
     } label: {
       Circle().strokeBorder(LinearGradient(colors: [.white, .white.opacity(0.35), .white.opacity(0.9)], startPoint: .topTrailing, endPoint: .bottomLeading), lineWidth: 1.5)
         .contentShape(Circle()).arrives(after: 1.4)  // once the ball has its size, at the end of a dive
     }
-    .buttonStyle(Pressable { isTouched = $0 }).accessibilityLabel(session.account == nil ? "导入账号" : "开始说话")
+    .buttonStyle(Pressable { isTouched = $0 }).accessibilityLabel(session.account == nil ? "导入账号" : missing != nil ? "更新登录" : "开始说话")
   }
 }
 
