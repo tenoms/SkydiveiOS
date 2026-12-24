@@ -1,10 +1,11 @@
 import UIKit
 
-/// The pass-through layer above every app: a status pill, the assistant's finger and the annotation canvas.
+/// The pass-through layer above every app: the annotation canvas, the assistant's finger, and the status around the island or in a pill.
 @MainActor final class Overlay {
   let ink: InkCanvas
+  let status: Beacon
   private let screen: PhoneScreen, window: SystemWindow, finger: Fingertip
-  private let pill = UIView(), dot = UIView(frame: CGRect(x: 13, y: 13, width: 8, height: 8)), label = UILabel()
+  private static let level = 10_000_001.0  // right below the system's island, which is at 10,000,002
   private static let host = systemClass("SBSAccessibilityWindowHostingController", in: "SpringBoardServices", as: WindowHost.Type.self)?.init()
   private var context: UInt32 { window.value(forKey: "_contextId") as? UInt32 ?? 0 }
 
@@ -13,37 +14,12 @@ import UIKit
     window = SystemWindow(frame: screen.bounds)
     ink = InkCanvas(screen)
     finger = Fingertip(at: CGPoint(x: screen.bounds.midX, y: screen.bounds.midY))
-    (window.windowLevel, window.isUserInteractionEnabled) = (.init(10_000_010), false)
+    status = Island(on: screen.bounds) ?? Pill()
+    (window.windowLevel, window.isUserInteractionEnabled) = (.init(Self.level), false)
     window.rootViewController = UIViewController()
-    let root = window.rootViewController!.view!
-
-    // Sits just below the Dynamic Island / notch.
-    pill.backgroundColor = UIColor(white: 0, alpha: 0.92)
-    (pill.layer.cornerRadius, pill.layer.borderWidth, pill.layer.borderColor) = (17, 0.5, UIColor.white.withAlphaComponent(0.18).cgColor)
-    (dot.layer.cornerRadius, label.font, label.textColor) = (4, .systemFont(ofSize: 13, weight: .semibold), .white)
-    [ink, finger, pill].forEach(root.addSubview)
-    [dot, label].forEach(pill.addSubview)
-    [pill, label].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
-    NSLayoutConstraint.activate([
-      pill.topAnchor.constraint(equalTo: root.topAnchor, constant: 60), pill.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-      pill.heightAnchor.constraint(equalToConstant: 34), pill.widthAnchor.constraint(lessThanOrEqualToConstant: screen.bounds.width - 40),
-      label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 29), label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -15),
-      label.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-    ])
-    pill.alpha = 0
+    [ink, finger, status].forEach(window.rootViewController!.view.addSubview)
     window.isHidden = false
-    Self.host?.registerWindow(withContextID: context, atLevel: 10_000_010)
-  }
-
-  /// Over this app, where every dive begins, the pill would only repeat what is on the screen.
-  func reveal(_ isAway: Bool) { UIView.animate(withDuration: 0.3) { self.pill.alpha = isAway ? 1 : 0 } }
-
-  func show(_ text: String, _ color: UIColor) {
-    UIView.transition(with: label, duration: 0.25, options: .transitionCrossDissolve) { self.label.text = text }
-    UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0) {
-      self.dot.backgroundColor = color
-      self.window.layoutIfNeeded()
-    }
+    Self.host?.registerWindow(withContextID: context, atLevel: Self.level)
   }
 
   /// Shows what the finger does at this place, in video pixels. A ring spreads from every touch.
@@ -63,8 +39,11 @@ import UIKit
   }
 
   func hide() {
-    Self.host?.unregisterWindow(withContextID: context)
-    window.isHidden = true
+    status.reveal(false)
+    after(0.4) { [self] in
+      Self.host?.unregisterWindow(withContextID: context)
+      window.isHidden = true
+    }
   }
 }
 

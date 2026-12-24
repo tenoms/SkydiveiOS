@@ -4,8 +4,8 @@ using namespace metal;
 // Both are filled in by Sky.swift, field for field.
 struct Palette { float3 zenith, horizon, abyss, light, shade, stars; };
 struct Scene {
-  float2 size, tilt;
-  float time, depth, fall, glow, fresh;
+  float2 size, tilt, orb;
+  float time, depth, fall, glow, fresh, flare, turn;
 };
 
 constant float3 sun = float3(0.444, 0.316, 0.838);
@@ -54,8 +54,8 @@ vertex float4 skyVertex(uint id [[vertex_id]]) { return float4(id == 1 ? 3 : -1,
 
 /// The clouds, in few pixels. Every frame looks at slightly different spots and is blended into the ones before, which adds up to a fine picture.
 fragment float4 skyClouds(float4 place [[position]], constant Scene &scene [[buffer(0)]], constant Palette &palette [[buffer(1)]], texture3d<float> grain [[texture(0)]]) {
-  float turn = fract(scene.time * 30 * 0.618034), noise = fract(52.9829189 * fract(dot(floor(place.xy), float2(0.06711056, 0.00583715))) + turn);
-  float2 spot = place.xy + float2(turn, fract(turn * 7.236)) - 0.5;
+  float noise = fract(52.9829189 * fract(dot(floor(place.xy), float2(0.06711056, 0.00583715))) + scene.turn);
+  float2 spot = place.xy + float2(scene.turn, fract(scene.turn * 7.236)) - 0.5;
   float2 uv = (spot * 2 - scene.size) / scene.size.y * float2(1, -1);
   float pitch = mix(-0.06, -1.05, scene.fall) + scene.tilt.y;  // level while floating, down while falling
   float3 eye = normalize(float3(uv + float2(scene.tilt.x, 0), 1.25));
@@ -68,9 +68,9 @@ fragment float4 skyClouds(float4 place [[position]], constant Scene &scene [[buf
   float top = ray.y < 0 ? 0.8 / -ray.y : 100, t = mix(top, 0.7, smoothstep(0.0, 0.6, scene.fall)), clear = 1;
   float3 colour = 0;
   t += noise * (0.05 + t * 0.025);
-  for (int i = 0; i < 48 && t < 22 && clear > 0.04; i++) {
+  for (int i = 0; i < 48 && t < 22 && clear > 0.08; i++) {
     float3 p = ray * t;
-    float thick = cloud(p, scene, grain, true), stride = (0.05 + t * 0.025) * (1 + scene.fall);  // speed blurs what falling rushes past
+    float thick = cloud(p, scene, grain, t < 7), stride = (0.06 + t * 0.03) * (1 + scene.fall);  // speed blurs what falling rushes past
     if (thick > 0) {
       float shelter = max(0.0, cloud(p + sun * 0.22, scene, grain, false)) + max(0.0, cloud(p + sun * 0.6, scene, grain, false)) * 1.4;
       float lit = exp(-shelter * (1.25 - 0.8 * scene.glow)) * (0.62 + 0.38 * saturate(thick * 3)) + 0.06 + 0.3 * scene.glow;
@@ -83,20 +83,45 @@ fragment float4 skyClouds(float4 place [[position]], constant Scene &scene [[buf
   return float4(colour + sky * clear, scene.fresh);
 }
 
-/// The clouds at full size, smoothed, with the stars, which are too fine for the small picture.
-fragment float4 skyScreen(float4 place [[position]], constant Scene &scene [[buffer(0)]], constant Palette &palette [[buffer(1)]], texture2d<float> clouds [[texture(0)]]) {
-  constexpr sampler clamped(filter::linear, address::clamp_to_edge);
-  float2 size = float2(clouds.get_width(), clouds.get_height()), p = place.xy / scene.size * size - 0.5, f = fract(p), c = floor(p) + 0.5;
+/// The small picture, smoothed.
+static float3 soften(texture2d<float> clouds, float2 at) {
+  constexpr sampler mirrored(filter::linear, address::mirrored_repeat);
+  float2 size = float2(clouds.get_width(), clouds.get_height()), p = at * size - 0.5, f = fract(p), c = floor(p) + 0.5;
   float2 w0 = 1.0 / 6 + f * (-0.5 + 0.5 * f) - f * f * f / 6, w1 = 2.0 / 3 - f * f + 0.5 * f * f * f, w3 = f * f * f / 6, w2 = 1 - w0 - w1 - w3;
   float2 g0 = w0 + w1, g1 = w2 + w3, h0 = (c - 1 + w1 / g0) / size, h1 = (c + 1 + w3 / g1) / size;
-  float3 colour = g0.y * (g0.x * clouds.sample(clamped, h0).rgb + g1.x * clouds.sample(clamped, float2(h1.x, h0.y)).rgb)
-                + g1.y * (g0.x * clouds.sample(clamped, float2(h0.x, h1.y)).rgb + g1.x * clouds.sample(clamped, h1).rgb);
+  return g0.y * (g0.x * clouds.sample(mirrored, h0).rgb + g1.x * clouds.sample(mirrored, float2(h1.x, h0.y)).rgb)
+       + g1.y * (g0.x * clouds.sample(mirrored, float2(h0.x, h1.y)).rgb + g1.x * clouds.sample(mirrored, h1).rgb);
+}
+
+/// The clouds at full size, with what is too fine for the small picture: the stars, and the ball of glass that is the button.
+fragment float4 skyScreen(float4 place [[position]], constant Scene &scene [[buffer(0)]], constant Palette &palette [[buffer(1)]], texture2d<float> clouds [[texture(0)]]) {
+  float2 at = place.xy / scene.size;
+  float3 colour = soften(clouds, at);
   if (palette.stars.x > 0) {
     float2 field = (place.xy / scene.size.y + float2(scene.tilt.x, -scene.tilt.y) * 0.6) * 34, cell = floor(field);
     float3 rolls = fract(sin(float3(dot(cell, float2(127.1, 311.7)), dot(cell, float2(269.5, 183.3)), dot(cell, float2(419.2, 371.9)))) * 43758.5453);
     float glint = pow(rolls.z, 5) * (0.7 + 0.3 * sin(scene.time * (1 + 2 * rolls.y) + rolls.x * 40));
     float point = smoothstep(0.07, 0.0, length(field - cell - 0.1 - 0.8 * rolls.xy));
-    colour += palette.stars * (1 - scene.fall) * glint * point * smoothstep(0.42, 0.15, place.y / scene.size.y);
+    colour += palette.stars * (1 - scene.fall) * glint * point * smoothstep(0.42, 0.15, at.y);
+  }
+
+  // A dive begins by falling into the ball: it grows until there is nothing around it any more, and is clear by then.
+  float glass = 1 - smoothstep(0.25, 0.75, scene.fall), radius = (scene.orb.y * scene.size.y / 2 - 0.7) * (1 + 13 * smoothstep(0.0, 0.8, scene.fall));
+  float2 d = (place.xy - float2(0.5, 0.5 - scene.orb.x / 2) * scene.size) / radius;
+  float r = length(d), breath = 0.5 + 0.5 * sin(scene.time * 1.4);
+  if (glass > 0) {
+    colour *= mix(1, palette.shade, 0.42 * glass * exp(3 - 3 * max(1.0, length(d - float2(-0.08, 0.16)))));  // its shadow on the clouds
+  }
+  if (glass > 0 && r < 1.02) {
+    // Glass turns the world behind it upside down, all of it.
+    float2 turned = float2(0.5, 0.54) - d * float2(0.47, 0.5) * (0.35 + 0.65 * r * r);
+    float3 inner = soften(clouds, turned + float2(scene.tilt.x, -scene.tilt.y) * 0.5), normal = float3(d.x, -d.y, sqrt(saturate(1 - r * r)));
+    float dark = 1 - dot(palette.light, float3(1.0 / 3));
+    inner = mix(inner, palette.zenith * 0.8, 0.62 * smoothstep(0.62, 1.0, r));  // the edge is thick and swallows light
+    inner += palette.light * 0.65 * pow(saturate(-dot(normal.xy, normalize(sun.xy))), 3) * smoothstep(0.45, 0.95, r);  // which gathers on the far side
+    inner += mix(palette.light, 1, 0.5) * exp(-r * r * 5) * ((0.3 + dark) * (0.12 + 0.2 * breath) + 0.7 * scene.flare);  // somebody is in there
+    inner += pow(saturate(dot(normal, normalize(float3(0.5, 0.56, 0.72)))), 260) * 1.3 + 0.22 * pow(saturate(dot(normal, normalize(float3(0.5, 0.56, 0.72)))), 14);  // and the sun outside
+    colour = mix(colour, inner, glass * smoothstep(1 + 0.5 / radius, 1 - 1 / radius, r));
   }
   float noise = fract(52.9829189 * fract(dot(place.xy, float2(0.06711056, 0.00583715))));
   return float4(colour + (noise - 0.5) / 255, 1);

@@ -2,17 +2,21 @@ import CoreMotion
 import MetalKit
 import SwiftUI
 
-/// The sky behind everything: a sea of cloud to float above, and to fall through once the assistant is called.
+/// The sky behind everything: a sea of cloud to float above, and to fall through once the assistant is called. Above it hangs a
+/// ball of glass, which is the button. The way down leads through it.
 struct Sky: UIViewRepresentable {
   /// Waiting for the user, on the way to the assistant, and in its company.
   enum Pace { case floating, falling, gliding }
 
-  let pace: Pace, isCovered: Bool
+  /// Where the ball is, in a view of this size.
+  static func ball(in size: CGSize) -> CGRect { CGRect(x: size.width / 2 - 60, y: size.height * 0.635 - 60, width: 120, height: 120) }
+
+  let pace: Pace, isCovered: Bool, isTouched: Bool
   let loudness: () -> Float
   @Environment(\.colorScheme) private var scheme
 
   func makeUIView(context: Context) -> SkyView { SkyView() }
-  func updateUIView(_ view: SkyView, context: Context) { (view.pace, view.isCovered, view.loudness, view.isDark) = (pace, isCovered, loudness, scheme == .dark) }
+  func updateUIView(_ view: SkyView, context: Context) { (view.pace, view.isCovered, view.isTouched, view.loudness, view.isDark) = (pace, isCovered, isTouched, loudness, scheme == .dark) }
 }
 
 /// Draws the clouds into a small picture that gains detail from frame to frame, then that picture onto the screen.
@@ -20,22 +24,22 @@ struct Sky: UIViewRepresentable {
 final class SkyView: MTKView {
   /// Matches the struct in Sky.metal, field for field.
   private struct Scene {
-    var size = SIMD2<Float>(), tilt = SIMD2<Float>()
-    var time: Float = 0, depth: Float = 0, fall: Float = 0, glow: Float = 0, fresh: Float = 1
+    var size = SIMD2<Float>(), tilt = SIMD2<Float>(), orb = SIMD2<Float>()  // of the ball: the height of its middle, from -1 to 1, and its radius
+    var time: Float = 0, depth: Float = 0, fall: Float = 0, glow: Float = 0, fresh: Float = 1, flare: Float = 0, turn: Float = 0
   }
 
-  var pace = Sky.Pace.floating, isDark = false, loudness: () -> Float = { 0 }
+  var pace = Sky.Pace.floating, isDark = false, isTouched = false, loudness: () -> Float = { 0 }
   var isCovered = false { didSet { rest() } }
   private var tools: SkyTools?, picture: MTLTexture?
   private var scene = Scene(), palette = [SIMD3<Float>](), speed: Float = 0, last = CACurrentMediaTime()
   private var detail = 0.5, cost = 0.0  // cloud pixels per point, and the seconds a frame takes the GPU
   private let motion = CMMotionManager()
-  private var hand = SIMD2<Float>()  // which way it is held
+  private var hand = SIMD2<Float>(), sway: Float = 0  // which way it is held, and how much that is changing
   private var isAway = false { didSet { rest() } }
 
   init() {
     super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
-    (autoResizeDrawable, isOpaque, alpha) = (false, false, 0)
+    (autoResizeDrawable, alpha, motion.deviceMotionUpdateInterval) = (false, 0, 0.05)
     for (moment, isAway) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
       NotificationCenter.default.addObserver(forName: moment, object: nil, queue: .main) { [weak self] _ in self?.isAway = isAway }
     }
@@ -59,7 +63,9 @@ final class SkyView: MTKView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    (drawableSize, picture) = (CGSize(width: bounds.width * 2, height: bounds.height * 2), nil)
+    (drawableSize, picture) = (bounds.size, nil)  // clouds have no edges that would need more
+    let ball = Sky.ball(in: bounds.size)
+    scene.orb = SIMD2(Float(1 - 2 * ball.midY / bounds.height), Float(ball.height / bounds.height))
   }
 
   override func draw(_ rect: CGRect) {
@@ -103,18 +109,21 @@ final class SkyView: MTKView {
     func share(_ rate: Float) -> Float { 1 - exp(-step * rate) }
     let fall: Float = pace == .floating ? 0 : 1, light = Daylight.palette(isDark: isDark)
 
-    scene.fall += (fall - scene.fall) * (isStill ? 1 : share(1.7))
+    scene.fall += (fall - scene.fall) * (isStill ? 1 : share(pace == .floating ? 2.6 : 1.7))
     speed += ([.floating: 0, .falling: 2.4, .gliding: 0.4][pace]! - speed) * share(1.4)
     scene.glow += (loudness() - scene.glow) * share(9)
+    scene.flare += ((isTouched ? 1 : 0) - scene.flare) * share(isTouched ? 12 : 4)
     palette = palette.isEmpty ? light : zip(palette, light).map { $0 + ($1 - $0) * share(2.2) }
-    scene.fresh = share(5 + 5 * speed)
-    preferredFramesPerSecond = abs(fall - scene.fall) > 0.02 ? 60 : 30
+    (scene.fresh, scene.turn) = (share(3.5 + 6.5 * speed), (scene.turn + 0.618034).truncatingRemainder(dividingBy: 1))
+    // Left alone, the clouds drift by less than half a point a frame. Only what moves faster is worth more.
+    preferredFramesPerSecond = abs(fall - scene.fall) > 0.02 ? 60 : scene.flare > 0.02 || scene.glow > 0.02 || sway > 0.003 ? 30 : 20
     guard !isStill else { return }
     (scene.time, scene.depth) = (scene.time + step, scene.depth + step * speed)
     if let gravity = motion.deviceMotion?.gravity {
       let held = SIMD2(Float(gravity.x), Float(gravity.z))
       hand = hand == .zero ? held : hand + (held - hand) * share(0.5)  // however the phone is held soon counts as straight
-      scene.tilt += ((held - hand) * 0.16 - scene.tilt) * share(6)
+      let lean = (held - hand) * 0.16 - scene.tilt
+      (scene.tilt, sway) = (scene.tilt + lean * share(6), simd_length(lean))
     }
   }
 
@@ -166,6 +175,12 @@ enum Daylight {
     guard !isDark, let next = hours.firstIndex(where: { $0.0 > hour }), next > 0 else { return isDark ? night : dusk }
     let (from, to) = (hours[next - 1], hours[next]), share = Float((hour - from.0) / (to.0 - from.0))
     return zip(from.1, to.1).map { $0 + ($1 - $0) * share }
+  }
+
+  /// The same for the interface, by its place in the list.
+  static func colour(_ i: Int, isDark: Bool) -> Color {
+    let c = palette(isDark: isDark)[i]
+    return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
   }
 
   private static func colours(_ hex: UInt32...) -> [SIMD3<Float>] { hex.map { SIMD3(Float($0 >> 16 & 255), Float($0 >> 8 & 255), Float($0 & 255)) / 255 } }

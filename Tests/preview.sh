@@ -7,7 +7,7 @@ device="${1:-booted}"
 app=.build/preview/Skydive.app
 mkdir -p "$app"
 cp Info.plist Resources/AppIcon60x60@*.png "$app"
-sources=(Sources/Support.swift Sources/App/*.swift~*/App.swift Sources/Session/*.swift~*/Service.swift Sources/Voice/{Ear,Loudness,Speaker}.swift Sources/Phone/{Fingertip,InkCanvas,Mark,Overlay,PhoneActions}.swift)
+sources=(Sources/Support.swift Sources/App/*.swift~*/App.swift Sources/Session/*.swift~*/Service.swift Sources/Voice/{Ear,Loudness,Speaker}.swift Sources/Phone/{Fingertip,InkCanvas,Island,Mark,Overlay,PhoneActions,Pill}.swift)
 xcrun -sdk iphonesimulator metal -target air64-apple-ios16.0-simulator Sources/App/Sky.metal -o "$app/default.metallib"
 xcrun -sdk iphonesimulator swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios16.0-simulator" \
     -import-objc-header Sources/Phone/PrivateAPI.h $sources Tests/{Stubs,Preview}.swift -o "$app/SkydiveiOS"

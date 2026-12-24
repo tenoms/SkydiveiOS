@@ -89,10 +89,10 @@ import UIKit
     send("computer.command.results", ["results": [result], "held_modifiers": held])
   }
 
-  /// Shows the same status in the app and on the floating pill. A timed note gives way to the resting status.
-  private func show(_ text: String, _ color: UIColor = .systemCyan, for seconds: Double? = nil) {
+  /// Shows the same status in the app and above other apps. A timed note gives way to the resting status.
+  private func show(_ text: String, _ color: UIColor, _ details: String? = nil, for seconds: Double? = nil, isWorking: Bool = false, isQuiet: Bool = false) {
     session.status = text
-    overlay?.show(text, color)
+    overlay?.status.show(Status(text: text, color: color, details: details, isWorking: isWorking || color == .systemYellow, isQuiet: isQuiet))
     note?.invalidate()
     note = seconds.map { .scheduledTimer(withTimeInterval: $0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.rest() } } }
   }
@@ -101,7 +101,8 @@ import UIKit
     guard session.ready else { return }
     // Somebody who speaks wants to know that they are heard, even while something else is going on.
     let ear = session.ear.state, isBusy = !task.isEmpty && ear != .hearing && ear != .deaf
-    show(isBusy ? task : ear.text, ear.needsAttention ? .systemOrange : ear == .hearing ? .white : ear == .closed ? .systemGray : .systemCyan)
+    show(isBusy ? task : ear.text, ear.needsAttention ? .systemOrange : ear == .hearing ? .white : ear == .closed ? .systemGray : .systemCyan,
+         isWorking: isBusy || ear == .waiting, isQuiet: !isBusy && !ear.needsAttention)
   }
 
   /// The user's voice has met with something new.
@@ -129,8 +130,9 @@ import UIKit
   private func openMicrophone() throws {
     try microphone.start { [weak self] data in
       DispatchQueue.main.async {
-        guard let self, let voice = self.session.ear.listen(to: data, isEchoing: self.session.speaker.isEchoing) else { return }
-        self.peer.voice.push(voice)
+        guard let self else { return }
+        if let voice = self.session.ear.listen(to: data, isEchoing: self.session.speaker.isEchoing) { self.peer.voice.push(voice) }
+        self.overlay?.status.hear(self.session.ear.loudness)
       }
     }
   }
@@ -277,7 +279,7 @@ import UIKit
       let action = command.text("action"), question = action.isEmpty ? "确认继续执行此操作？" : "要让助手“\(action)”吗？"
       if let place = command["at"] as? Message { _ = actions.execute(place.merging(["type": "computer.move"]) { $1 }, captured: captured) }
       session.question = .init(id: id, text: question)
-      show("等待确认", .systemOrange)
+      show("等待确认", .systemOrange, "\(question)\n打开 Skydive 来决定")
       session.pulse(.alarm)
       session.say("需要你确认。\(question)")
     case "confirm.cancel":

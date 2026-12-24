@@ -52,6 +52,8 @@
     <true/>
     <key>com.apple.springboard.accessibility-window-hosting</key>
     <true/>
+    <key>com.apple.springboard.system-component-layout-monitoring</key>
+    <true/>
     <key>com.apple.private.mediaexperience.startrecordinginthebackground.allow</key>
     <true/>
     <key>com.apple.private.tcc.allow</key>

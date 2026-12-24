@@ -19,18 +19,17 @@ struct HomeView: View {
   @State private var path = [Dive]()
   @State private var settings: SettingsView.Page?
   @State private var isReading = false  // the list has been pulled up to the clock
-  @Namespace private var places
+  @State private var isTouched = false  // the ball of glass
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     NavigationStack(path: $path) {
       ZStack {
-        LinearGradient(colors: Daylight.palette(isDark: scheme == .dark).prefix(2).map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) },
-                       startPoint: .top, endPoint: .bottom).ignoresSafeArea()  // until the sky is there
-        Sky(pace: !session.active ? .floating : session.ready ? .gliding : .falling, isCovered: isReading || !path.isEmpty || settings != nil) { [weak session] in session?.ear.loudness ?? 0 }
+        LinearGradient(colors: [colour(0), colour(1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()  // until the sky is there
+        Sky(pace: !session.active ? .floating : session.ready ? .gliding : .falling, isCovered: isReading || !path.isEmpty || settings != nil, isTouched: isTouched) { [weak session] in session?.ear.loudness ?? 0 }
           .ignoresSafeArea()
         if session.active {
-          LiveView(session: session, places: places).transition(.asymmetric(insertion: .identity, removal: .opacity))
+          LiveView(session: session).transition(.asymmetric(insertion: .identity, removal: .opacity))
         } else {
           ground.transition(.asymmetric(insertion: .identity, removal: .opacity))
         }
@@ -53,14 +52,18 @@ struct HomeView: View {
     session.refreshQuotas()
   }
 
-  /// Before the jump: the handle among the clouds, and past dives below it.
+  private func colour(_ i: Int) -> Color { Daylight.colour(i, isDark: scheme == .dark) }
+
+  /// Before the jump: the ball above the clouds, and past dives below it.
   private var ground: some View {
     GeometryReader { screen in
       ScrollView(showsIndicators: false) {
         VStack(spacing: 0) {
           GeometryReader { place in
-            let pulled = max(0, -Double(place.frame(in: .named("ground")).minY))
+            let shift = -Double(place.frame(in: .named("ground")).minY), pulled = max(0, shift), edge = screen.safeAreaInsets
+            let ball = Sky.ball(in: CGSize(width: screen.size.width, height: edge.top + screen.size.height + edge.bottom))
             takeoff.opacity(1 - pulled / 320).offset(y: pulled * 0.45).onChange(of: pulled + 12 > place.size.height) { isReading = $0 }
+            jump.frame(width: ball.width, height: ball.height).position(x: ball.midX, y: ball.midY - edge.top + shift)  // the sky does not scroll
           }
           .frame(height: max(420, screen.size.height - 164))
           DiveList(session: session).frame(minHeight: screen.size.height, alignment: .top)
@@ -93,12 +96,20 @@ struct HomeView: View {
         }
       }
       .arrives()
-      Spacer()
-      Handle(symbol: session.account == nil ? "person.badge.plus" : "mic.fill", colour: .azure, size: 104) { session.account == nil ? settings = .accounts : session.start() }
-        .matchedGeometryEffect(id: "handle", in: places).accessibilityLabel(session.account == nil ? "导入账号" : "开始说话").frame(maxWidth: .infinity)
-      Spacer().frame(height: 56)
     }
     .foregroundColor(.white).padding(.horizontal, 24)
+  }
+
+  /// The ball of glass. The sky draws what is seen through it, this adds the edge, which has to be sharp.
+  private var jump: some View {
+    Button {
+      UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+      session.account == nil ? settings = .accounts : session.start()
+    } label: {
+      Circle().strokeBorder(LinearGradient(colors: [.white, .white.opacity(0.35), .white.opacity(0.9)], startPoint: .topTrailing, endPoint: .bottomLeading), lineWidth: 1.5)
+        .contentShape(Circle()).arrives(after: 1.4)  // once the ball has its size, at the end of a dive
+    }
+    .buttonStyle(Pressable { isTouched = $0 }).accessibilityLabel(session.account == nil ? "导入账号" : "开始说话")
   }
 }
 

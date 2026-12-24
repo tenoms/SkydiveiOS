@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension Color {
-  /// Starts things, and lets them go on.
+  /// Lets things go on.
   static let azure = Color(0x1F78F2)
   /// Ends them, and marks what needs the user's attention. Never the other way round.
   static let ripcord = Color(0xFF5A1F)
@@ -21,39 +21,27 @@ extension Color {
 
 /// Gives way under the finger.
 struct Pressable: ButtonStyle {
+  var onChange: (Bool) -> Void = { _ in }
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.scaleEffect(configuration.isPressed ? 0.93 : 1).animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
-      .onChange(of: configuration.isPressed) { if $0 { UIImpactFeedbackGenerator(style: .soft).impactOccurred() } }
+      .onChange(of: configuration.isPressed) {
+        if $0 { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+        onChange($0)
+      }
   }
 }
 
-/// The big round control. It sits among the clouds to start a dive, and moves down to the other controls to end it.
-struct Handle: View {
-  let symbol: String, colour: Color, size: CGFloat
-  let action: () -> Void
-
-  var body: some View {
-    Button {
-      UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-      action()
-    } label: {
-      Image(systemName: symbol).font(.system(size: size * 0.36, weight: .semibold)).foregroundColor(.white).frame(width: size, height: size)
-        .background(Circle().fill(colour.gradient).shadow(color: .black.opacity(0.28), radius: 18, y: 10))
-        .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
-    }
-    .buttonStyle(Pressable())
-  }
-}
-
-/// Fades in by itself, so that the handle next to it stays solid while it moves.
+/// Fades in by itself.
 private struct Arrival: ViewModifier {
+  let delay: Double
   @State private var isHere = false
-  func body(content: Content) -> some View { content.opacity(isHere ? 1 : 0).onAppear { withAnimation(.easeOut(duration: 0.4)) { isHere = true } } }
+  func body(content: Content) -> some View { content.opacity(isHere ? 1 : 0).onAppear { withAnimation(.easeOut(duration: 0.4).delay(delay)) { isHere = true } } }
 }
 
 extension View {
-  func arrives() -> some View { modifier(Arrival()) }
+  func arrives(after delay: Double = 0) -> some View { modifier(Arrival(delay: delay)) }
 
   /// A pane to put words on when there is sky behind them.
-  func pane(_ radius: CGFloat = 22) -> some View { background(Color.pane.opacity(0.94), in: RoundedRectangle(cornerRadius: radius, style: .continuous)) }
+  func pane(_ radius: CGFloat = 22) -> some View { background(Color.pane, in: RoundedRectangle(cornerRadius: radius, style: .continuous)) }
 }

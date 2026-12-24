@@ -114,8 +114,9 @@ struct Shot: View {
       if let picture { Image(uiImage: picture).resizable() }
       if let touch {
         GeometryReader { area in
-          let size = max(16, area.size.width * 0.15)
-          Circle().fill(Color.ripcord.opacity(0.85)).overlay(Circle().strokeBorder(.white, lineWidth: size / 12)).frame(width: size, height: size)
+          let size = max(10, area.size.width * 0.075)  // the pressed `Fingertip`, true to scale unless that gets too small to see
+          Circle().fill(Color.azure.opacity(0.7)).overlay(Circle().strokeBorder(.white, lineWidth: max(1, size / 14))).frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.4), radius: size / 10)
             .position(x: touch.x * area.size.width, y: touch.y * area.size.height)
         }
       }

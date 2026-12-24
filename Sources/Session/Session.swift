@@ -57,7 +57,7 @@ import SwiftUI
   /// Whether the user is in another app. The floating status is for then, and a call that runs on its own is followed only until then.
   var isAway = false {
     didSet {
-      call?.overlay?.reveal(isAway)
+      call?.overlay?.status.reveal(isAway)
       if isAway { line = nil }
     }
   }

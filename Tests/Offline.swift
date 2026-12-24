@@ -21,6 +21,7 @@ import UIKit
     annotations()
     actions()
     speeds()
+    island()
     hearing()
     conversation()
     outpost()
@@ -151,6 +152,44 @@ import UIKit
   }
 
   /// A call that runs on its own, with the app coming and going. Both ends are in this process, joined by the real line.
+  /// Needs a simulator with a Dynamic Island. On any other the status is a pill.
+  static func island() {
+    guard let island = Island(on: screen.bounds) else { return print("No island on this phone") }
+    let cutout = island.frame
+    /// Whether it lies this far around the given frame.
+    func isRim(of frame: CGRect, by margin: CGFloat = 5) -> Bool {
+      let gap = island.frame.insetBy(dx: margin, dy: margin)
+      return max(abs(gap.minX - frame.minX), abs(gap.minY - frame.minY), abs(gap.maxX - frame.maxX), abs(gap.maxY - frame.maxY)) < 0.01
+    }
+    var isTelling: Bool { island.frame.maxY > cutout.maxY + 20 }
+    func show(_ text: String, _ color: UIColor = .systemCyan, isQuiet: Bool = false) { island.show(Status(text: text, color: color, details: nil, isQuiet: isQuiet)) }
+    show("查看电池健康")
+    precondition(isRim(of: cutout, by: 0))  // out of sight while the app itself is in front
+    island.reveal(true)
+    precondition(isTelling && island.frame.width < 170)
+    show("打开设置，看看电池还剩多少，健康度怎么样")
+    precondition(isTelling && island.frame.width > screen.bounds.width - 20)
+    show("听到你在说话", .white, isQuiet: true)
+    precondition(isRim(of: cutout))
+    show("打开设置，看看电池还剩多少，健康度怎么样")
+    precondition(isRim(of: cutout))  // no news any more
+
+    // It goes along with the system's island, unless that is some other one next to the camera. A warning stays, news does not.
+    func move(_ frame: CGRect) { island.perform(Selector(("systemApertureLayoutDidChange:")), with: [NSValue(cgRect: frame)]) }
+    let music = cutout.insetBy(dx: -42, dy: 0)
+    move(music)
+    precondition(isRim(of: music))
+    move(CGRect(x: 300, y: 11, width: 37, height: 37))
+    precondition(isRim(of: cutout))
+    show("没有等到回应", .systemOrange)
+    wait(3.2)
+    precondition(isTelling)
+    show("电池状态正常", .systemGreen)
+    precondition(isTelling)
+    wait(3.2)
+    precondition(isRim(of: cutout))
+  }
+
   static func outpost() {
     let before = Accounts.load()
     var accounts = Accounts()
