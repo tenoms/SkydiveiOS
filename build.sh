@@ -11,6 +11,10 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Payload/SkydiveiOS.app"
 mkdir -p "$app/Frameworks"
 cp Info.plist "$app"
+for icon in Resources/AppIcon*.png; do
+    [[ "${icon:t}" == "AppIcon1024.png" ]] && continue
+    cp "$icon" "$app"
+done
 ditto "$framework" "$app/Frameworks/LiveKitWebRTC.framework"
 rm -f "$app/Frameworks/LiveKitWebRTC.framework/.version"
 ldid -S "$app/Frameworks/LiveKitWebRTC.framework/LiveKitWebRTC"
