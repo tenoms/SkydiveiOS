@@ -1,0 +1,66 @@
+import Foundation
+
+/// Touches and keys sent as if by the hardware, and a watch for the user's own touches.
+enum HID {
+  enum Phase { case down, move, up }
+
+  static var isAvailable: Bool { client != nil }
+  private static let client = IOHIDEventSystemClientCreate(nil), queue = DispatchQueue(label: "io.github.tenoms.skydive-ios.hid")
+  private static let ourselves: UInt64 = 0x8000_0008_1731_9371  // the sender iOS 16.3.1 is known to accept
+  private static var lastSent: UInt64 = 0, watcher: IOHIDEventSystemClient?, onUserTouch: (() -> Void)?
+
+  /// One finger, in 0...1 display coordinates.
+  static func touch(_ phase: Phase, _ x: Double, _ y: Double) {
+    let time = mach_absolute_time(), down: boolean_t = phase == .up ? 0 : 1, moving = phase == .move
+    // What changed: 1 range, 2 touch, 4 position, 32 identity, 64 attribute.
+    let hand = IOHIDEventCreateDigitizerEvent(nil, time, 3, 0, 0, moving ? 4 | 64 : 2 | 32, 0, 0, 0, 0, 0, 0, 0, down, 0)
+    IOHIDEventSetIntegerValue(hand, 4, 1)  // built in
+    IOHIDEventSetIntegerValue(hand, 11 << 16 | 25, 1)  // part of the display
+    let finger = IOHIDEventCreateDigitizerFingerEvent(nil, time, 0, 2, moving ? 4 : 1 | 2, max(0, min(1, x)), max(0, min(1, y)), 0, 0, 0, down, down, 0)
+    for radius: UInt32 in [20, 21] { IOHIDEventSetFloatValue(finger, 11 << 16 | radius, 5 * Double(down)) }
+    IOHIDEventAppendEvent(hand, finger, 0)
+    send(hand)
+  }
+
+  /// One key going down or up, by default on the keyboard page.
+  static func key(_ usage: UInt32, down: Bool, page: UInt32 = 0x07) {
+    send(IOHIDEventCreateKeyboardEvent(nil, mach_absolute_time(), page, usage, down ? 1 : 0, 0))
+  }
+
+  private static func send(_ event: IOHIDEvent) {
+    guard let client else { return }
+    lastSent = DispatchTime.now().uptimeNanoseconds
+    IOHIDEventSetSenderID(event, ourselves)
+    queue.async { IOHIDEventSystemClientDispatchEvent(client, event) }
+  }
+
+  static func pressHome() {
+    key(0x40, down: true, page: 0x0C)
+    after(0.07) { key(0x40, down: false, page: 0x0C) }
+  }
+
+  /// Swipes up from the bottom edge and rests there.
+  static func openAppSwitcher() {
+    touch(.down, 0.5, 0.99)
+    for i in 1...16 { after(0.018 * Double(i)) { touch(.move, 0.5, 0.99 - 0.0225 * Double(i)) } }
+    after(0.62) { touch(.up, 0.5, 0.63) }
+  }
+
+  /// Calls back whenever a real finger lands on the screen, until given nil.
+  static func watchUser(_ callback: (() -> Void)?) {
+    let loop = CFRunLoopGetMain()!, modes = CFRunLoopMode.commonModes.rawValue
+    if let watcher {
+      IOHIDEventSystemClientUnregisterEventCallback(watcher, observe, nil, nil)
+      IOHIDEventSystemClientUnscheduleWithRunLoop(watcher, loop, modes)
+    }
+    (onUserTouch, watcher) = (callback, callback == nil ? nil : IOHIDEventSystemClientCreate(nil))
+    guard let watcher else { return }
+    IOHIDEventSystemClientRegisterEventCallback(watcher, observe, nil, nil)
+    IOHIDEventSystemClientScheduleWithRunLoop(watcher, loop, modes)
+  }
+
+  private static let observe: IOHIDEventCallback = { _, _, _, event in
+    if IOHIDEventGetType(event) == 11, IOHIDEventGetSenderID(event) != ourselves, IOHIDEventGetIntegerValue(event, 11 << 16 | 9) != 0,
+       DispatchTime.now().uptimeNanoseconds - lastSent > 350_000_000 { onUserTouch?() }
+  }
+}

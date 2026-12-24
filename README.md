@@ -3,7 +3,7 @@
 面向 **TrollStore（巨魔商店）** 环境的独立原生 iOS Skydive 客户端（已在 **iPhone 14 Pro / iOS 16.3.1** 实测验证全套底层能力）。
 
 - **无需越狱**：通过 CoreTrust 签名赋予私有 entitlements 实现无感抓屏、全局触控/滑动/按键、中文输入（剪贴板 + `HID ⌘V`）、全局透明悬浮标注层与用户接手监听。
-- **无需 Mac 端 / Python**：内置开源 [`livekit/webrtc-xcframework`](https://github.com/livekit/webrtc-xcframework) 的 `ios-arm64` 切片（通过 [Tools/fetch_webrtc.py](Tools/fetch_webrtc.py) 按 HTTP Range 仅拉取 ~5.6 MB），纯 Swift/ObjC 原生构建，无 SPM 依赖。
+- **无需 Mac 端 / Python**：内置开源 [`livekit/webrtc-xcframework`](https://github.com/livekit/webrtc-xcframework) 的 `ios-arm64` 切片（通过 [Tools/fetch_webrtc.py](Tools/fetch_webrtc.py) 按 HTTP Range 仅拉取 ~5.6 MB），纯 Swift 原生构建，无 SPM 依赖。
 - **轻量登录态**：支持从「文件」导入或直接粘贴 `~/.codex/auth.json`（或 `access_token`），存储在当前设备 Keychain / 本机目录。
 
 ## 构建
@@ -15,6 +15,16 @@
 ```
 
 产物为同目录的 **`SkydiveiOS.tipa`**（可通过 `WEBRTC_FRAMEWORK_PATH` 指定本地 `LiveKitWebRTC.framework`）。
+
+## 代码结构
+
+| 目录 | 内容 |
+|---|---|
+| `Sources/App` | 界面：主页、账号页、设置页 |
+| `Sources/Session` | `Session` 是界面看到的状态；`Call` 是一次连接，处理服务端消息和指令；`Service` 是两个 HTTPS 请求；另有登录态和任务历史 |
+| `Sources/Phone` | 手机操作：指令回放、HID 触控按键、抓屏、悬浮层与标注。`PrivateAPI.h` 声明用到的系统私有函数 |
+| `Sources/Voice` | 麦克风、播报、Siri 嗓音 |
+| `Sources/WebRTC` | 连接、带时间戳的 H.264 编码器、音频输入 |
 
 离线回归在 iPhone 模拟器里回放标注、触控、按键和信令指令，不联网也不需要账号：
 
@@ -37,7 +47,7 @@
 - `IOHIDEventSystemClientDispatchEvent` 全局点击、双击、长按、滑动（`senderID = 0x8000000817319371`）与状态化指针动作（`move → click/drag → move → release`）
 - 物理按键（Home、多任务手势、回车/退格/Tab/空格；为避免误触 SOS，代码中不含锁屏和音量键）
 - 中文文字输入（`UIPasteboard` + `HID ⌘V`）
-- 全局穿透悬浮标注层：`SVSystemOverlayWindow` + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
+- 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
 
 ## 语音播报（1.2 起，1.3 支持 Siri 嗓音）
@@ -49,6 +59,13 @@
 - 该语言没有安装 Siri 嗓音、系统版本不支持或 3 秒没有响应时，自动改用 `AVSpeechSynthesizer` 的系统嗓音。运行日志会写明每句用的是哪一种。
 - 外放时，播报期间会暂停上传麦克风，避免助手听到自己；播完约 0.6 秒恢复。触摸屏幕可打断。耳机和蓝牙通话设备不受此限制，可以直接插话。
 - 服务端不下发语音，所以播报在本机合成。
+
+## 1.5 的改动
+
+代码重组并精简约一半，能力不变。顺带修复两个旧问题：
+
+- **编码器恢复**：以前重启编码器后不再产出画面，现在会从关键帧继续。
+- **抬手事件**：以前偶尔会被标成“仍在触摸”，原因是私有函数的参数宽度声明有误。
 
 ## 1.1 的改动
 

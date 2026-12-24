@@ -10,9 +10,9 @@ import UIKit
   }
   static func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
   /// Events since the last call, with the steps of a slide folded into one "move".
-  static func events() -> [String] {
-    defer { StubEvents.removeAllObjects() }
-    return StubEvents.compactMap { $0 as? String }.reduce(into: []) { out, e in
+  static func recent() -> [String] {
+    defer { events = [] }
+    return events.reduce(into: []) { out, e in
       if e.hasPrefix("move"), out.last?.hasPrefix("move") == true { out[out.count - 1] = e } else { out.append(e) }
     }
   }
@@ -20,15 +20,15 @@ import UIKit
   static func main() {
     annotations()
     actions()
-    signaling()
+    conversation()
     speech()
     print("Offline checks passed")
   }
 
   static func annotations() {
-    let canvas = InkCanvas(frame: screen.bounds)
+    let canvas = InkCanvas(screen)
     var n = 0
-    func put(_ cmd: Message) -> Bool { n += 1; return canvas.apply(cmd, id: "c\(n)", screen: screen) }
+    func put(_ cmd: Message) -> Bool { n += 1; return canvas.apply(cmd, id: "c\(n)") }
 
     // Labels, lines, then the eraser and lasso the service uses to tidy up: nothing may be left behind.
     precondition(put(ink("bg", [], ["gesture": "on"])))
@@ -40,7 +40,8 @@ import UIKit
     precondition(!canvas.marks.contains { $0.text != nil }, "erased labels remain")
     precondition(put(ink("selection", ["40,440", "340,440", "340,516", "40,516", "40,440"])))
     precondition(put(ink("selection", [], ["gesture": "cut"])))
-    precondition(canvas.marks.isEmpty && canvas.isHidden, "tidying up left marks")
+    precondition(canvas.marks.allSatisfy(\.erases), "tidying up left marks")
+    canvas.clear()
 
     // Circles are rounded, boxes keep their corners, unknown tools draw nothing.
     let octagon = ["192,349", "245,371", "267,424", "245,477", "192,499", "139,477", "117,424", "139,371", "192,349"]
@@ -51,15 +52,15 @@ import UIKit
     precondition(!put(ink("sparkle", ["10,10", "90,90"])) && canvas.marks.count == 2)
 
     // A cancelled preview disappears; rewriting a label in place replaces it.
-    precondition(canvas.apply(ink("eraser", ["0,424"]), id: "p", screen: screen, preview: true))
+    precondition(canvas.apply(ink("eraser", ["0,424"]), id: "p", preview: true))
     canvas.discardDraft("p")
     precondition(put(ink("text1", ["24,266"], ["text": "旧"])) && put(ink("text1", ["24,266"], ["text": "新"])))
     precondition(canvas.marks.compactMap { $0.text?.string } == ["新"])
-    precondition(put(["type": "computer.annotations.clear"]) && canvas.isHidden)
+    precondition(put(["type": "computer.annotations.clear"]) && canvas.marks.isEmpty)
   }
 
   static func actions() {
-    let phone = PhoneActions(screen: screen, control: true, overlay: nil)
+    let phone = PhoneActions(video: screen.video, enabled: true)
     func run(_ cmds: Message..., expecting outcome: PhoneActions.Outcome = .done) {
       cmds.forEach { precondition(phone.execute($0, captured: Date().timeIntervalSince1970) == outcome, "\($0)") }
     }
@@ -69,34 +70,34 @@ import UIKit
     // A swipe and a tap delivered in the same instant must not overlap.
     run(move(192, 636), drag, move(192, 212), release, move(96, 424), click)
     wait(0.1)
-    precondition(StubEvents.count > 1 && !StubEvents.contains { "\($0)".hasPrefix("up") }, "the swipe was rushed")
+    precondition(events.count > 1 && !events.contains { $0.hasPrefix("up") }, "the swipe was rushed")
     wait(phone.remaining + 0.1)
-    precondition(events() == ["down 0.50,0.75", "move 0.50,0.25", "up 0.50,0.25", "down 0.25,0.50", "up 0.25,0.50"])
+    precondition(recent() == ["down 0.50,0.75", "move 0.50,0.25", "up 0.50,0.25", "down 0.25,0.50", "up 0.25,0.50"])
 
     // Text is pasted before the Return that follows it. Held modifiers apply to the next key.
     run(["type": "computer.text", "text": "你好"], ["type": "computer.press", "key": "enter"])
     wait(phone.remaining + 0.1)
-    precondition(events() == ["key+E3", "key+19", "key-19", "key-E3", "key+28", "key-28"])
+    precondition(recent() == ["key+E3", "key+19", "key-19", "key-E3", "key+28", "key-28"])
     run(["type": "computer.hold", "key": "cmd"])
     precondition(phone.heldModifiers == ["cmd"])
     run(["type": "computer.press", "character": "a"], release, ["type": "computer.press", "character": "7"])
     precondition(phone.heldModifiers.isEmpty)
     wait(phone.remaining + 0.1)
-    precondition(events() == ["key+E3", "key+04", "key-04", "key-E3", "key+24", "key-24"])
+    precondition(recent() == ["key+E3", "key+04", "key-04", "key-E3", "key+24", "key-24"])
     run(["type": "computer.press", "key": "volume_up"], ["type": "computer.press", "key": "lock"], expecting: .invalid)
 
     // When the user steps in, the finger lifts, the rest is dropped, and older commands are refused.
     let before = Date().timeIntervalSince1970
     run(move(192, 636), drag, move(192, 212))
     wait(0.1)
-    StubUserTouch?()
+    HID.onUserTouch?()
     wait(0.3)
-    let seen = events()
+    let seen = recent()
     precondition(seen.first == "down 0.50,0.75" && seen.last?.hasPrefix("up") == true && phone.remaining == 0, "\(seen)")
     precondition(phone.execute(click, captured: before) == .stale)
     run(click)
     phone.stop()
-    _ = events()
+    _ = recent()
   }
 
   static func speech() {
@@ -113,27 +114,27 @@ import UIKit
     // Sentences are read in turn. The microphone is held back until the room has gone quiet.
     speaker.say("第一句")
     speaker.say("第二句")
-    precondition(StubSiriText == "第一句" && !speaker.isEchoing)
-    StubSiriAudio?(pcm)
+    precondition(SiriSentence.text == "第一句" && !speaker.isEchoing)
+    SiriSentence.onAudio(pcm)
     precondition(speaker.isEchoing)
-    StubSiriFinish?(nil, false)
+    SiriSentence.onFinish(nil, false)
     wait(0.5)
-    precondition(StubSiriText == "第二句" && speaker.isEchoing, "no tail, or the next sentence never came")
-    StubSiriAudio?(pcm)
-    StubSiriFinish?(nil, false)
+    precondition(SiriSentence.text == "第二句" && speaker.isEchoing, "no tail, or the next sentence never came")
+    SiriSentence.onAudio(pcm)
+    SiriSentence.onFinish(nil, false)
     wait(1.1)
     precondition(!speaker.isEchoing, "still deaf after speaking")
 
     // Speaking again after a pause works just as well.
     speaker.say("第三句")
-    StubSiriAudio?(pcm)
-    StubSiriFinish?(nil, true)
+    SiriSentence.onAudio(pcm)
+    SiriSentence.onFinish(nil, true)
     wait(1.1)
     precondition(!speaker.isEchoing, "the sentence after a pause never played")
     speaker.say("第四句")
 
     // Without a Siri voice the system's own takes over.
-    StubSiriFinish?(AppError("没有嗓音"), true)
+    SiriSentence.onFinish(issue("没有嗓音"), true)
     wait(0.8)
     precondition(voices == ["Siri 嗓音", "Siri 嗓音", "Siri 嗓音", "系统缓存里留有这句话的音频", "系统嗓音"], "\(voices)")
     speaker.stop()
@@ -143,7 +144,7 @@ import UIKit
 
     // If the end is never reported, the microphone comes back regardless.
     speaker.say("好")
-    StubSiriAudio?(pcm)
+    SiriSentence.onAudio(pcm)
     wait(2.4)
     precondition(speaker.isEchoing)
     wait(0.2)
@@ -151,37 +152,37 @@ import UIKit
     speaker.stop()
   }
 
-  static func signaling() {
-    _ = try? AuthStore.save(rawText: #"{"tokens":{"access_token":"offline-test"}}"#)
-    defer { AuthStore.clear() }
-    let client = SkydiveClient()
-    var log = [String]()
-    client.onEvent = { m in
-      log.append([m["kind"], m["id"], m["title"], m["active"]].compactMap { $0.map { "\($0)" } }.joined(separator: " "))
-    }
-    try! client.launch(screen: screen, control: true, instructions: "", reasoningEffort: "low", persistHistory: false, speaksReplies: true)
-    func receive(_ json: String) { client.webrtcDidReceiveMessage(json); wait(0.02) }
-    func statuses() -> [String] {
-      events().compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? Message }
-        .compactMap { ($0["results"] as? [Message])?.first?["status"] as? String }
+  static func conversation() {
+    let session = Session()
+    (session.auth, session.speaksReplies, session.showOverlay) = (Account(Data(#"{"tokens":{"access_token":"offline-test"}}"#.utf8)), true, true)
+    session.start()
+    func receive(_ json: String) { Peer.current?.onEvent(.message(json)) }
+    func results() -> [String] {
+      recent().compactMap { (Message(json: Data($0.utf8))?["results"] as? [Message])?.first?["status"] as? String }
     }
     receive(#"{"type":"session.created"}"#)
+    precondition(session.ready && session.status == "正在聆听")
 
-    // An active task is announced by its request until a title exists.
+    // An active task is announced by its request until a title exists. The outcome is read aloud.
     receive(#"{"type":"memory.update","update":{"update_id":"u","base_revision":0,"upsert_tasks":[{"id":1,"title":"","request":"打开设置","state":"active"}]}}"#)
+    precondition(session.status == "打开设置")
     receive(#"{"type":"memory.update","update":{"update_id":"v","base_revision":1,"upsert_tasks":[{"id":1,"title":"已打开设置","state":"done","hidden":true}]}}"#)
-    precondition(log.suffix(2) == ["activity 打开设置 1", "activity 已打开设置 0"] || log.suffix(2) == ["activity 打开设置 true", "activity 已打开设置 false"], "\(log)")
+    precondition(session.status == "已打开设置" && SiriSentence.text == "已打开设置")
+    precondition(recent().filter { $0.contains("memory.updated") }.count == 2)
 
-    // A preview whose command turns out to be stale is withdrawn and reported.
-    _ = events()
-    log.removeAll()
+    // A preview whose command turns out to be stale is withdrawn and reported. One that is still current stays.
+    let ink = #""command":{"type":"computer.ink","tool":"pen","points":["1,1","9,9"]}"#
     receive(#"{"type":"computer.commands","updates":[{"op":"begin","command_id":"a","command_type":"computer.ink","preview":{"tool":"pen","points":["1,1"]}},{"op":"delta","command_id":"a","field":"points","append":["9,9"]}]}"#)
-    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"a","input_video_capture_ntp_ms":1,"command":{"type":"computer.ink","tool":"pen","points":["1,1","9,9"]}}]}"#)
-    precondition(log == ["preview a", "preview a", "discard a"], "\(log)")
-    precondition(statuses() == ["skipped"])
-    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"b","input_video_capture_ntp_ms":2,"command":{"type":"computer.click"}}]}"#)
-    precondition(log.last == "command b")
-    client.stop()
-    precondition(events().last?.contains("session.close") == true)
+    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"a","input_video_capture_ntp_ms":1,\#(ink)}]}"#)
+    precondition(session.call?.overlay?.ink.marks.isEmpty == true && results() == ["skipped"])
+    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"b","input_video_capture_ntp_ms":2,\#(ink)}]}"#)
+    precondition(session.call?.overlay?.ink.marks.count == 1 && results() == ["succeeded"])
+
+    // The assistant asks, and stops when it is refused.
+    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"c","input_video_capture_ntp_ms":2,"command":{"type":"computer.confirm","message":"删除？"}}]}"#)
+    precondition(session.question?.text == "删除？")
+    session.auth = nil  // or the app would look up the quota
+    session.call?.decide(false)
+    precondition(!session.active && results() == ["failed"])
   }
 }

@@ -1,0 +1,13 @@
+import SwiftUI
+
+/// A UIKit app without scenes: only then can SpringBoard host the overlay above other apps.
+@main final class AppDelegate: UIResponder, UIApplicationDelegate {
+  var window: UIWindow?
+
+  func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    window = UIWindow(frame: UIScreen.main.bounds)
+    window?.rootViewController = UIHostingController(rootView: HomeView())
+    window?.makeKeyAndVisible()
+    return true
+  }
+}
