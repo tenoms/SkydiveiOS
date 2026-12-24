@@ -11,7 +11,7 @@ import NaturalLanguage
   var isEchoing: Bool { now < echoUntil }
 
   private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-  private let engine = AVAudioEngine(), player = AVAudioPlayerNode(), synthesizer = AVSpeechSynthesizer()
+  private let engine = AVAudioEngine(), player = AVAudioPlayerNode(), synthesizer = AVSpeechSynthesizer(), loudness = Loudness()
   private var queue = [String](), current: String?, turn = 0, echoUntil = 0.0, deadline = 0.0
   private var utterance: AVSpeechUtterance?, siri: SiriSentence?, converter: AVAudioConverter?  // which exists once Siri can be heard
   /// The synthesis itself, and each piece still to be played.
@@ -21,8 +21,9 @@ import NaturalLanguage
   override init() {
     super.init()
     synthesizer.delegate = self
-    engine.attach(player)
-    engine.connect(player, to: engine.mainMixerNode, format: Self.format)
+    [player, loudness.limiter].forEach(engine.attach)
+    engine.connect(player, to: loudness.limiter, format: Self.format)
+    engine.connect(loudness.limiter, to: engine.mainMixerNode, format: Self.format)
   }
 
   func say(_ text: String) {
@@ -95,14 +96,17 @@ import NaturalLanguage
   }
 
   private func play(_ audio: AVAudioBuffer) {
-    if converter == nil {
+    let isFirst = converter == nil
+    if isFirst {
       do { try engine.start() } catch { return replaceSiri(error.localizedDescription) }
       converter = AVAudioConverter(from: audio.format, to: Self.format)
       player.stop()  // after an engine restart the node still believes it is playing, and would stay silent
       player.play()
-      began("Siri 嗓音")
     }
-    guard let pcm = converter?.feed(audio) else { return }
+    let pcm = converter?.feed(audio)
+    pcm.map(loudness.hear)
+    if isFirst { began("Siri 嗓音" + (loudness.gain < 1 ? "" : "，放大 \(Int(loudness.gain)) dB")) }
+    guard let pcm else { return }
     pending += 1
     player.scheduleBuffer(pcm, completionCallbackType: .dataPlayedBack) { [weak self, turn] _ in
       DispatchQueue.main.async { if self?.turn == turn { self?.pending -= 1 } }

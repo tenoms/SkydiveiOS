@@ -3,7 +3,7 @@ import AVFoundation
 /// The user's voice as 24 kHz mono PCM. While muted, silence is played instead, which keeps the app running in the background.
 final class Microphone {
   private let session = AVAudioSession.sharedInstance()
-  private var engine: AVAudioEngine?
+  private var engine: AVAudioEngine?, watch: Any?
   private lazy var silence: AVAudioPlayer? = {
     // One second of 8 kHz 16-bit mono, as a WAV file.
     let header: [UInt32] = [0x4646_4952, 16_036, 0x4556_4157, 0x2074_6D66, 16, 0x0001_0001, 8000, 16_000, 0x0010_0002, 0x6174_6164, 16_000]
@@ -17,8 +17,11 @@ final class Microphone {
   }
 
   func start(_ send: @escaping (Data) -> Void) throws {
-    silence?.stop()
-    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+    stop()
+    // Not .voiceChat: the replies would follow the volume of phone calls, which is 17 dB quieter when turned low. It would cancel no echo either,
+    // since that takes the voice processing unit.
+    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)  // otherwise the phone never vibrates while it listens
     try session.setPreferredSampleRate(24_000)
     try session.setActive(true)
 
@@ -30,6 +33,10 @@ final class Microphone {
     }
     try engine.start()
     self.engine = engine
+    // Headphones, a call or another app can change the hardware, which stops the engine for good.
+    watch = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
+      if engine?.isRunning == false { try? self?.start(send) }
+    }
   }
 
   func mute() {
@@ -40,8 +47,9 @@ final class Microphone {
   }
 
   func stop() {
+    watch.map(NotificationCenter.default.removeObserver)
     engine?.stop()
-    engine = nil
+    (engine, watch) = (nil, nil)
     silence?.stop()
   }
 }

@@ -24,6 +24,10 @@
     <true/>
     <key>com.apple.security.iokit-user-client-class</key>
     <array>
+        <string>AGXCommandQueue</string>
+        <string>AGXDeviceUserClient</string>
+        <string>AGXSharedUserClient</string>
+        <string>AppleJPEGDriverUserClient</string>
         <string>IOSurfaceAcceleratorClient</string>
         <string>IOSurfaceRootUserClient</string>
         <string>RootDomainUserClient</string>

@@ -5,8 +5,10 @@ import UIKit
 final class ScreenCapture {
   private let queue = DispatchQueue(label: "io.github.tenoms.skydive-ios.capture", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private let size: CGSize, native = UIScreen.main.nativeBounds.size, surface: IOSurfaceRef?
-  private var timer: DispatchSourceTimer?, lastChange = -1, lastSent = 0.0, sent = 0
+  private var timer: DispatchSourceTimer?, lastChange = -1, lastSent = 0.0, sent = 0, last: CVPixelBuffer?
   var count: Int { queue.sync { sent } }
+  /// The picture sent most recently.
+  var latest: CVPixelBuffer? { queue.sync { last } }
 
   init(size: CGSize) {
     self.size = size
@@ -25,7 +27,7 @@ final class ScreenCapture {
     timer?.setEventHandler { [weak self] in
       let now = ProcessInfo.processInfo.systemUptime
       guard let self, let frame = self.frame(onlyIfChanged: now - self.lastSent <= 1) else { return }
-      (self.lastSent, self.sent) = (now, self.sent + 1)
+      (self.lastSent, self.sent, self.last) = (now, self.sent + 1, frame)
       send(frame)
     }
     timer?.resume()

@@ -46,11 +46,14 @@ final class Peer: NSObject, LKRTCDataChannelDelegate {
   func send(_ json: Data) { if channel.readyState == .open { channel.sendData(.init(data: json, isBinary: false)) } }
   var isLost: Bool { connection.connectionState == .failed }
 
-  /// Milliseconds to the service and back.
-  func roundTrip() async -> Double? {
-    await connection.statistics().statistics.values
-      .filter { $0.type == "candidate-pair" && $0.values["state"] as? String == "succeeded" }
-      .lazy.compactMap { $0.values["currentRoundTripTime"] as? Double }.first.map { ($0 * 10_000).rounded() / 10 }
+  /// Milliseconds to the service and back, the voice packets sent so far, and whether the service says that they arrive.
+  struct Health { var delay: Double?, packets = 0, isConfirmed = false }
+
+  func health() async -> Health {
+    let all = await connection.statistics().statistics.values
+    func first(_ type: String, _ key: String, _ value: String) -> [String: NSObject]? { all.first { $0.type == type && $0.values[key] as? String == value }?.values }
+    return Health(delay: (first("candidate-pair", "state", "succeeded")?["currentRoundTripTime"] as? Double).map { ($0 * 10_000).rounded() / 10 },
+                  packets: first("outbound-rtp", "kind", "audio")?["packetsSent"] as? Int ?? 0, isConfirmed: first("remote-inbound-rtp", "kind", "audio") != nil)
   }
 
   /// Leaves a moment for the last messages to go out.

@@ -4,25 +4,28 @@ import UIKit
 @MainActor final class Call {
   let overlay: Overlay?
   private unowned let session: Session
-  private let screen = PhoneScreen(), peer: Peer, capture: ScreenCapture, actions: PhoneActions, microphone = Microphone(), history: History?
-  private var work: Task<Void, Never>?, note: Timer?
+  private let screen = PhoneScreen(), peer: Peer, capture: ScreenCapture, actions: PhoneActions, microphone = Microphone()
+  private var work: Task<Void, Never>?, note: Timer?, watch: Timer?
   private var accepted = false, checking = false, revision = 0  // checking: the service is looking into what we are doing
-  private var drafts = [String: Message](), taskID: Int?, task = ""
+  private var drafts = [String: Message](), taskID: Int?, task = "", health = Peer.Health(), strangers = Set<String>()
 
   init(_ session: Session, _ account: Account) throws {
     self.session = session
     peer = try Peer()
     capture = ScreenCapture(size: screen.video)
     overlay = session.showOverlay ? Overlay(screen) : nil
-    actions = PhoneActions(video: screen.video, enabled: session.controlEnabled)
-    history = session.persistHistory ? History() : nil
+    actions = PhoneActions(video: screen.video, enabled: session.controlEnabled, speed: session.fingerSpeed)
     session.log("启动语音会话 \(Int(screen.video.width))x\(Int(screen.video.height)) control=\(session.controlEnabled)")
     show("正在连接…", .systemYellow)
 
-    actions.onTouch = { [weak overlay] in overlay?.ripple(at: $0, $1) }
+    actions.onHand = { [weak overlay] in overlay?.follow($0, at: $1) }
     actions.onInterruption = { [weak self] in
       self?.session.speaker.stop()  // touching the screen also cuts the assistant short
-      if self?.task.isEmpty == false { self?.show("已让你先操作", .systemOrange, for: 2) }
+      guard let self, !self.task.isEmpty else { return }
+      self.show("已让你先操作", .systemOrange, for: 2)
+      guard self.session.dive?.entries.last?.kind != .takeover else { return }
+      self.session.note(.init(kind: .takeover, text: "你接手了操作"))
+      self.session.pulse(.tick)
     }
     peer.onEvent = { [weak self] event in
       switch event {
@@ -31,6 +34,7 @@ import UIKit
       case .message(let text): self?.receive(Message(json: Data(text.utf8)) ?? [:])
       }
     }
+    session.ear.onChange = { [weak self] in self?.heed() }
     work = Task { [weak self] in
       do { try await self?.connect(account) } catch { if !Task.isCancelled { self?.session.stop(error: error.localizedDescription) } }
     }
@@ -40,6 +44,9 @@ import UIKit
     if accepted { send("session.close") }
     work?.cancel()
     note?.invalidate()
+    watch?.invalidate()
+    session.ear.onChange = {}
+    session.ear.close()
     microphone.stop()
     capture.stop()
     actions.stop()
@@ -66,8 +73,9 @@ import UIKit
       if tick == 9, now.sent == 0 { throw issue("未采集到屏幕画面。") }
       if now.encoded > last.encoded { stalled = 0 } else if now.sent > last.sent + 2 { stalled += 1 }
       if stalled == 2 { (peer.clock.needsRestart, stalled) = (true, 0) }
-      (last, session.frameCount) = (now, now.encoded)
-      if let delay = await peer.roundTrip() { session.rttMs = delay }
+      last = now
+      health = await peer.health()
+      if let delay = health.delay { session.rttMs = delay }
     }
   }
 
@@ -91,26 +99,49 @@ import UIKit
 
   private func rest() {
     guard session.ready else { return }
-    if !task.isEmpty { show(task) } else if session.muted { show("麦克风已静音", .systemGray) } else { show("正在聆听") }
+    // Somebody who speaks wants to know that they are heard, even while something else is going on.
+    let ear = session.ear.state, isBusy = !task.isEmpty && ear != .hearing && ear != .deaf
+    show(isBusy ? task : ear.text, ear.needsAttention ? .systemOrange : ear == .hearing ? .white : ear == .closed ? .systemGray : .systemCyan)
+  }
+
+  /// The user's voice has met with something new.
+  private func heed() {
+    let ear = session.ear
+    if ear.state.needsAttention {
+      session.log("\(ear.state.text)：\(ear.report)，已发出 \(health.packets) 个语音包，服务端\(health.isConfirmed ? "已" : "未")确认收到")
+    }
+    if !checking, session.question == nil, note?.isValid != true { rest() }
   }
 
   private func begin(_ title: String) {
     guard title != task else { return }
     task = title
     session.log("任务：\(title)")
+    if session.dive?.entries.contains(where: { $0.text == title }) == false { session.note(.init(kind: .stage, text: title)) }
     rest()
+  }
+
+  private func attend() {
+    session.ear.check(isBusy: !task.isEmpty)
+    if session.ear.state == .deaf { try? openMicrophone() }  // until whatever took it lets go
+  }
+
+  private func openMicrophone() throws {
+    try microphone.start { [weak self] data in
+      DispatchQueue.main.async {
+        guard let self, let voice = self.session.ear.listen(to: data, isEchoing: self.session.speaker.isEchoing) else { return }
+        self.peer.voice.push(voice)
+      }
+    }
   }
 
   func setMuted(_ muted: Bool) {
     guard session.ready else { return }
     do {
-      if muted { microphone.mute() } else {
-        try microphone.start { [weak self] data in
-          DispatchQueue.main.async { if let self, !self.session.muted, !self.session.speaker.isEchoing { self.peer.voice.push(data) } }
-        }
-      }
+      muted ? microphone.mute() : try openMicrophone()
       session.muted = muted
       if muted { peer.voice.clear() }
+      muted ? session.ear.close() : session.ear.open()
       rest()
     } catch {
       session.log("麦克风启动失败：\(error.localizedDescription)")
@@ -119,18 +150,24 @@ import UIKit
   }
 
   func decide(_ allow: Bool) {
-    guard let id = session.question?.id else { return }
+    guard let (id, question) = session.question else { return }
     session.question = nil
+    session.note(.init(kind: .reply, text: question))
+    session.note(.init(kind: .decision, text: allow ? "允许" : "拒绝"))
     answer(id, allow ? .done : .invalid)
     allow ? rest() : session.stop()
   }
 
   private func receive(_ event: Message) {
-    switch event.text("type") {
+    let type = event.text("type")
+    if type.hasPrefix("computer.") || ((event["update"] as? Message)?["upsert_tasks"] as? [Message])?.isEmpty == false { session.ear.answered() }
+    switch type {
     case "session.created":
       (accepted, session.ready) = (true, true)
       session.log("WebRTC 已连接")
+      session.pulse(.thump)
       setMuted(false)
+      watch = .scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.attend() } }
     case "memory.update":
       guard let update = event["update"] as? Message, !update.text("update_id").isEmpty else { return }
       (update["upsert_tasks"] as? [Message])?.forEach(track)
@@ -155,26 +192,30 @@ import UIKit
     case "computer.commands":
       if accepted { _ = (event["updates"] as? [Message])?.allSatisfy(handle) }
     case "error":
-      session.response = (event["error"] as? Message)?["message"] as? String ?? event["message"] as? String ?? "服务返回错误。"
-      session.log("回复：\(session.response)")
-    default: break
+      let problem = (event["error"] as? Message)?["message"] as? String ?? event["message"] as? String ?? "服务返回错误。"
+      session.note(.init(kind: .failure, text: problem))
+      session.log("错误：\(problem)")
+    default:
+      if strangers.insert(type).inserted { session.log("未处理的消息：\(type)") }
     }
   }
 
   /// A running task often has only the user's request; its title may not arrive until it is finished.
   private func track(_ item: Message) {
     guard let id = item["id"] as? Int else { return }
-    let title = item.text("title"), name = title.isEmpty ? item.text("request") : title
-    let state = item["state"] as? String ?? "active", hidden = item["hidden"] as? Bool ?? false
-    // Task ids restart at 1 in every session, so history is keyed by creation time instead.
-    history?.save(id: Int((item.num("created") ?? Date().timeIntervalSince1970) * 1000), title: name, state: state, hidden: hidden)
-    if state == "active", !hidden {
+    let title = item.text("title"), request = item.text("request")
+    if !request.isEmpty, session.dive?.entries.contains(where: { $0.id == "request-\(id)" }) == false {
+      session.note(.init(id: "request-\(id)", kind: .request, text: request))
+    }
+    if item["state"] as? String ?? "active" == "active", item["hidden"] as? Bool != true {
       taskID = id
-      begin(name)
+      begin(title.isEmpty ? request : title)
     } else if id == taskID {
       if title != task { session.say(title) }  // a new title at the end states the outcome
       (taskID, task) = (nil, "")
       let outcome = title.isEmpty ? "已完成" : title
+      session.note(.init(kind: .result, text: outcome))
+      session.pulse(.thump)
       session.log("任务结束：\(outcome)")
       show(outcome, .systemGreen, for: 3)
     }
@@ -224,25 +265,43 @@ import UIKit
     case let kind where InkCanvas.commands.contains(kind):
       let text = command.text("text"), done = overlay?.ink.apply(command, id: id) ?? (session.speaksReplies && !text.isEmpty)
       if !text.isEmpty {
-        session.response = text
+        session.note(.init(kind: .reply, text: text))
         session.log("标注文字：\(text)")
         if done { session.say(text) }
+      } else if done {
+        after(0.5) { [weak self] in self?.record(command) }  // once the drawing is on the screen too
       }
       answer(id, done ? .done : .invalid, held: actions.heldModifiers)
     case "confirm":
-      let question = (command["message"] ?? command["question"] ?? command["text"]) as? String ?? "确认继续执行此操作？"
+      // The assistant names what it is about to do, and where. It goes ahead by itself once it hears that the user agrees.
+      let action = command.text("action"), question = action.isEmpty ? "确认继续执行此操作？" : "要让助手“\(action)”吗？"
+      if let place = command["at"] as? Message { _ = actions.execute(place.merging(["type": "computer.move"]) { $1 }, captured: captured) }
       session.question = (id, question)
       show("等待确认", .systemOrange)
+      session.pulse(.alarm)
       session.say("需要你确认。\(question)")
     case "confirm.cancel":
       session.question = nil
       answer(id, .done)
       rest()
     default:
-      let outcome = actions.execute(command, captured: captured), held = actions.heldModifiers, name = command.text("type")
+      var held = [String]()
+      let name = command.text("type"), outcome = actions.execute(command, captured: captured) { [weak self] in
+        guard let self else { return }
+        self.answer(id, $0, held: $0 == .done ? held : self.actions.heldModifiers)
+      }
+      held = actions.heldModifiers
+      if outcome == .done { record(command) }
       session.log(outcome == .stale ? "用户接手，已跳过 \(name)" : "动作 \(name) => \(outcome == .done ? "OK" : "SKIP")")
-      // Report back once the gesture has really finished playing.
-      after(actions.remaining) { [weak self] in self?.answer(id, outcome, held: held) }
     }
+  }
+
+  /// Notes a step with the screen it was taken on. The strokes of one drawing count as a single step.
+  private func record(_ command: Message) {
+    guard let deed = command.deed else { return }
+    var step = Dive.Entry(kind: .step, text: deed.text, symbol: deed.symbol)
+    if deed.touches { step.touch = actions.pointer.map { CGPoint(x: $0.x / screen.video.width, y: $0.y / screen.video.height) } }
+    if command.kind == "ink", let last = session.dive?.entries.last, last.text == step.text { step.id = last.id }
+    session.note(step, picture: capture.latest)
   }
 }

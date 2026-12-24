@@ -26,8 +26,9 @@ import UIKit
                                        ["Content-Type": "application/json", "User-Agent": "Skydive/1.0 (macOS) SkydiveEvents/1"])
     } catch { throw issue("连接失败：\(error.localizedDescription)") }
     guard status == 201 else {
-      let notes = [401: "登录态已过期，请重新导入 auth.json。", 403: "请确认账号具备 Skydive 权限。", 429: "已达额度上限。"]
-      throw issue("连接失败 (HTTP \(status))。" + (notes[status] ?? ""))
+      let notes = [401: "这个账号的登录已过期，请重新导入。", 403: "这个账号没有 Skydive 权限。", 429: "这个账号的额度用完了。"]
+      guard let note = notes[status] else { throw issue("连接失败 (HTTP \(status))。") }
+      throw issue(note + (settings.accounts.all.count > 1 ? "可以点左上角换一个账号。" : ""))
     }
     guard let answer = (reply?["transport"] as? Message)?.text("sdp"), !answer.isEmpty, (reply?["session"] as? Message)?.text("id").isEmpty == false else {
       throw issue("服务端应答格式异常。")
@@ -35,21 +36,18 @@ import UIKit
     return answer
   }
 
-  /// The plan and what is left of it, such as "PRO · 可用 63%".
-  static func quota(_ account: Account) async -> String? {
+  static func quota(_ account: Account) async -> Quota? {
     guard let (status, reply) = try? await load("https://chatgpt.com/backend-api/wham/usage", account, timeout: 15, [
       "originator": "Codex Desktop", "OAI-App-Brand": "chatgpt", "x-openai-codex-pricing-chooser": "1",
-    ]), status == 200, let reply else { return nil }
-    let used = ((reply["rate_limit"] as? Message)?["primary_window"] as? Message)?.num("used_percent")
-    let parts = [reply.text("plan_type").uppercased(), used.map { "可用 \(max(0, min(100, Int((100 - $0).rounded()))))%" } ?? ""].filter { !$0.isEmpty }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    ]), status == 200 else { return nil }
+    return (reply?["rate_limit"] as? Message).flatMap(Quota.init)
   }
 
   private static func load(_ url: String, _ account: Account, timeout: TimeInterval, post body: Data? = nil, _ fields: [String: String]) async throws -> (Int, Message?) {
     var request = URLRequest(url: URL(string: url)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     (request.httpMethod, request.httpBody, request.allHTTPHeaderFields) = (body == nil ? "GET" : "POST", body, fields)
     request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
-    request.setValue(account.id, forHTTPHeaderField: "ChatGPT-Account-Id")
+    request.setValue(account.workspace, forHTTPHeaderField: "ChatGPT-Account-Id")
     let (data, response) = try await http.data(for: request)
     return ((response as? HTTPURLResponse)?.statusCode ?? 0, Message(json: data))
   }
@@ -67,7 +65,15 @@ import UIKit
       Annotate with ink: text1 for words, pen strokes for shapes. Close outlines by repeating the first point; a box needs only its four corners. \
       Use annotations.clear to remove all marks.
       """
-    if !settings.controlEnabled { context += " Read-only screen mode: guide the user using ink annotations and text labels only." }
+    if settings.controlEnabled {
+      let speed = settings.fingerSpeed, seconds = String(format: "%.2f", speed.travel(300))
+      context += "\nFinger speed preset at session start: \(speed.rawValue). "
+      context += speed == .fast ? "The finger reaches its targets immediately." : """
+        Before it touches, the finger visibly travels to its target, which takes about \(seconds) s for 300 pixels and is included in the result. \
+        For time-critical taps, move there first: a click where the finger already is lands at once.
+        """
+      context += " Drags and scrolls always take the same time."
+    } else { context += " Read-only screen mode: guide the user using ink annotations and text labels only." }
     if settings.speaksReplies {
       context += " Every text1 label is also read aloud. Answer questions and report results in one short, natural spoken sentence, in the user's language, as a single label. Do not label routine steps."
     }

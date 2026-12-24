@@ -20,8 +20,12 @@ import UIKit
   static func main() {
     annotations()
     actions()
+    speeds()
+    hearing()
     conversation()
     speech()
+    loudness()
+    accounts()
     print("Offline checks passed")
   }
 
@@ -100,6 +104,51 @@ import UIKit
     _ = recent()
   }
 
+  static func speeds() {
+    // As in the original: long ways take longer, but not in proportion. Fast is there at once.
+    typealias Speed = PhoneActions.Speed
+    let times = Speed.allCases.map { speed in [30.0, 300, 900].map(speed.travel) }
+    precondition(abs(times[1][1] - 600 / 5200) < 0.001 && abs(times[0][1] - 600 / 1300) < 0.001 && times[2] == [0, 0, 0], "\(times)")
+    precondition(times[0][0] > 0.1 && times[0][2] < 0.7 && Speed.balanced.travel(0) == 0)
+
+    let click: Message = ["type": "computer.click", "x": 96, "y": 424], tap = ["down 0.25,0.50", "up 0.25,0.50"]
+    let scroll: Message = ["type": "computer.scroll", "x": 192, "y": 600, "dy": 300], over: Message = ["type": "computer.move", "x": 96, "y": 424]
+    /// Plays commands, with the user stepping in after a while. Returns when the finger did what, and what the last command was reported as.
+    func play(_ commands: Message..., at speed: Speed, interruptedAfter seconds: Double? = nil) -> (hands: [(hand: PhoneActions.Hand, at: Double)], outcome: PhoneActions.Outcome?) {
+      let phone = PhoneActions(video: screen.video, enabled: true, speed: speed), start = Date()
+      var hands = [(hand: PhoneActions.Hand, at: Double)](), outcome: PhoneActions.Outcome?
+      phone.onHand = { hand, _ in if hand != .slides { hands.append((hand, Date().timeIntervalSince(start))) } }
+      commands.forEach { _ = phone.execute($0, captured: start.timeIntervalSince1970) { outcome = $0 } }
+      if let seconds {
+        wait(seconds)
+        HID.onUserTouch?()
+      }
+      wait(1.1 - (seconds ?? 0))
+      phone.stop()
+      return (hands, outcome)
+    }
+    var swipes = [Double](), arrivals = [Double]()
+    for speed in Speed.allCases {
+      let tapped = play(click, at: speed), touches = recent(), way = speed.travel(96)
+      precondition(tapped.hands.map(\.hand).dropFirst() == [.presses, .lifts] && touches == tap && tapped.outcome == .done, "\(tapped) \(touches)")
+      arrivals.append(tapped.hands[1].at)
+      precondition(abs(arrivals.last! - way) < 0.04, "\(speed) took \(arrivals.last!) rather than \(way)")
+      // Once the finger is there, a click does not wait again.
+      let there = play(over, click, at: speed).hands
+      precondition(there.count == 4 && there[2].at - there[1].at < 0.04, "\(there)")
+      let swiped = play(scroll, at: speed).hands
+      swipes.append(swiped[2].at - swiped[1].at)
+      _ = recent()
+    }
+    print("Finger arrives after", arrivals.map { String(format: "%.2f", $0) }, "and swipes for", swipes.map { String(format: "%.2f", $0) })
+    precondition(swipes.max()! - swipes.min()! < 0.05, "the speed changed the gesture")
+
+    // Whoever steps in while the finger is on its way prevents the touch, and the assistant knows. After the touch it is too late.
+    let stopped = play(click, at: .deliberate, interruptedAfter: 0.15)
+    precondition(stopped.outcome == .stale && stopped.hands.last?.hand == .hides && recent().isEmpty)
+    precondition(play(click, at: .deliberate, interruptedAfter: 0.55).outcome == .done && recent() == tap)
+  }
+
   static func speech() {
     precondition(Speaker.language(of: "当前 Wi-Fi：OpenWrt") == "zh-CN")
     precondition(Speaker.language(of: "The page has finished loading").hasPrefix("en"))
@@ -152,19 +201,169 @@ import UIKit
     speaker.stop()
   }
 
+  /// Plays voices of different loudness through the real limiter, without a loudspeaker.
+  static func loudness() {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!, seconds = 3
+    func play(_ peak: Float) -> (words: Float, peak: Float) {
+      let engine = AVAudioEngine(), player = AVAudioPlayerNode(), loudness = Loudness()
+      try! engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4800)
+      [player, loudness.limiter].forEach(engine.attach)
+      engine.connect(player, to: loudness.limiter, format: format)
+      engine.connect(loudness.limiter, to: engine.mainMixerNode, format: format)
+      try! engine.start()
+      player.play()
+      // Pitch pulses that ring out, in syllables with pauses in between: as spiky as a real voice.
+      let voice = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000 * AVAudioFrameCount(seconds))!
+      voice.frameLength = voice.frameCapacity
+      for i in 0..<Int(voice.frameLength) {
+        let time = Float(i) / 48_000, pulse = time.truncatingRemainder(dividingBy: 1 / 180), syllable = max(0, sin(time * 14))
+        voice.floatChannelData![0][i] = peak * syllable * exp(-pulse * 700) * sin(pulse * 4400)
+      }
+      loudness.hear(voice)
+      player.scheduleBuffer(voice)
+      let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
+      var top: Float = 0, power: Float = 0, count: Float = 0
+      for _ in 0..<seconds * 10 where (try? engine.renderOffline(4800, to: out)) == .success {
+        for start in stride(from: 0, to: 4800, by: 960) {
+          let slice = (start..<start + 960).map { out.floatChannelData![0][$0] }, mean = slice.reduce(0) { $0 + $1 * $1 } / 960
+          top = max(top, slice.map(abs).max()!)
+          if mean > 1e-5 { (power, count) = (power + mean, count + 1) }
+        }
+      }
+      return (10 * log10(power / count), top)
+    }
+    let results = [0.9, 0.4, 0.15].map { play($0) }
+    print("Voices come out at", results.map { String(format: "%.1f dB, peak %.2f", $0.words, $0.peak) })
+    precondition(results.allSatisfy { abs($0.words - Loudness.target) < 3 && $0.peak <= 1.001 })
+  }
+
+  static func accounts() {
+    func token(_ user: String, _ workspace: String, expires: TimeInterval = 3600, note: String = "") -> String {
+      let claims: Message = ["exp": Date().timeIntervalSince1970 + expires, "note": note, "https://api.openai.com/profile": ["email": "\(user)@example.com"],
+                             "https://api.openai.com/auth": ["chatgpt_user_id": user, "chatgpt_account_id": workspace, "chatgpt_plan_type": "pro"]]
+      let payload = claims.json.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+      return "eyJhbGciOiJub25lIn0.\(payload).signature"
+    }
+    // The whole file, or just its token, name the same account. Another workspace of the same person is another account.
+    let whole = Account(Data(#"{"tokens":{"access_token":"\#(token("anna", "home"))","account_id":"home"}}"#.utf8))!, bare = Account(Data(token("anna", "home").utf8))!
+    precondition(whole.id == bare.id && whole.name == "anna@example.com" && whole.plan == "Pro" && bare.workspace == "home" && !whole.isExpired)
+    precondition(Account(Data("nothing useful".utf8)) == nil && Account(Data(#"{"tokens":{}}"#.utf8)) == nil)
+    precondition(Account(["access_token": token("anna", "home", expires: -1)])!.isExpired)
+
+    let before = Accounts.load()
+    var accounts = Accounts()
+    accounts.add(whole)
+    accounts.add(Account(["access_token": token("anna", "work")])!)
+    accounts.add(Account(["access_token": token("ben", "home")])!)
+    precondition(accounts.all.count == 3 && accounts.current?.name == "ben@example.com")
+    // Importing an account again renews it in place.
+    let renewed = Account(["access_token": token("anna", "home", note: "renewed")])!
+    accounts.add(renewed)
+    precondition(accounts.all.count == 3 && accounts.all[0].token == renewed.token && accounts.current?.id == whole.id)
+    // The choice survives a restart. Without the chosen one, the first takes over.
+    accounts.use(accounts.all[1])
+    try! accounts.save()
+    accounts = Accounts.load()
+    precondition(accounts.all.count == 3 && accounts.current?.workspace == "work")
+    accounts.remove(accounts.current!)
+    precondition(accounts.current?.id == whole.id)
+
+    // Both windows of a plan are told apart. What counts is the one that runs out first, and of two empty ones the last to fill up again.
+    func quota(_ short: Double, _ week: Double) -> Quota {
+      Quota(["primary_window": ["used_percent": short, "limit_window_seconds": 18_000, "reset_after_seconds": 60] as Message,
+             "secondary_window": ["used_percent": week, "limit_window_seconds": 604_800, "reset_at": Date().timeIntervalSince1970 + 9 * 86_400] as Message])!
+    }
+    precondition(quota(37, 20).windows.map(\.name) == ["5 小时", "每周"] && quota(37, 20).tightest.text == "还剩 63%")
+    precondition(quota(37, 92).tightest.name == "每周" && quota(37, 92).tightest.isLow)
+    precondition(quota(100, 100).tightest.name == "每周" && quota(100, 100).tightest.text == "已用完" && quota(100, 100).tightest.reset?.hasSuffix("重置") == true)
+    precondition(Quota(["primary_window": ["used_percent": 5, "reset_at": 1]])?.tightest.reset == nil && Quota([:]) == nil)
+
+    // What earlier versions stored is still understood.
+    try! Data(#"{"tokens":{"access_token":"\#(token("carl", "home"))","account_id":"home"}}"#.utf8).write(to: appFile("auth.json"))
+    precondition(Accounts.load().current?.name == "carl@example.com")
+    try! before.save()
+  }
+
+  static func hearing() {
+    let ear = Ear()
+    var now = Date(), changes = [Ear.State]()
+    ear.onChange = { changes.append(ear.state) }
+    /// The loudest sample of the last piece, after `seconds` of a sound.
+    func play(_ seconds: Double, _ peak: Double = 0.0006, isEchoing: Bool = false) -> Double {
+      (0..<Int((seconds * 10).rounded())).reduce(0) { _, _ in
+        now += 0.1
+        let data = ear.listen(to: Microphone.sound(peak), isEchoing: isEchoing, at: now)
+        return data?.withUnsafeBytes { Double($0.bindMemory(to: Int16.self).map { abs(Int($0)) }.max()!) / 32767 } ?? 0
+      }
+    }
+    precondition(play(0.1, 0.3) == 0 && ear.state == .closed)
+    ear.open(at: now)
+
+    // Quiet, whispered and loud voices all come out alike, and an empty room stays quiet.
+    precondition(play(1) < 0.02 && changes == [.listening], "\(changes)")
+    for peak in [0.03, 0.012, 0.9, 0.03] {
+      precondition((0.2...0.96).contains(play(4, peak)) && ear.state == .hearing && ear.loudness > 0.5, "\(peak): \(ear.report)")
+      precondition(play(1) < 0.02 && ear.state == .waiting && ear.loudness == 0)
+    }
+
+    // Whoever gets no answer is told so. An answer, or work in progress, settles it. A cough asks for nothing.
+    ear.check(isBusy: false, at: now)
+    precondition(ear.state == .waiting)
+    _ = play(10)
+    ear.check(isBusy: false, at: now)
+    precondition(ear.state == .unanswered)
+    ear.answered()
+    precondition(ear.state == .listening)
+    (_, _) = (play(1, 0.03), play(1))
+    ear.check(isBusy: true, at: now)
+    precondition(ear.state == .listening)
+    changes = []
+    (_, _) = (play(0.2, 0.03), play(1))
+    precondition(changes == [.hearing, .listening], "\(changes)")
+
+    // The assistant's own voice is not the user's. A microphone that falls silent altogether is noticed.
+    precondition(play(1, 0.3, isEchoing: true) == 0 && ear.state == .reading)
+    _ = play(0.5)
+    precondition(ear.state == .listening)
+    ear.check(isBusy: true, at: now + 3)
+    precondition(ear.state == .deaf)
+    _ = play(0.1)
+    precondition(ear.state == .listening)
+
+    // What is drawn: a second of voice, then half a second without.
+    (_, _) = (play(1, 0.03), play(0.5))
+    let spoken = Int(ear.position(at: now - 1)), quiet = Int(ear.position(at: now - 0.2))
+    precondition(ear.level(spoken..<spoken + 3) > 0.5 && ear.level(quiet..<quiet + 3) < 0.11 && ear.level(-3..<0) == 0)
+  }
+
   static func conversation() {
     let session = Session()
-    (session.auth, session.speaksReplies, session.showOverlay) = (Account(Data(#"{"tokens":{"access_token":"offline-test"}}"#.utf8)), true, true)
+    (session.accounts, session.speaksReplies, session.showOverlay, session.keepsDives) = (Accounts(), true, true, true)
+    session.accounts.add(Account(["access_token": "offline-test"])!)
     session.start()
     func receive(_ json: String) { Peer.current?.onEvent(.message(json)) }
     func results() -> [String] {
       recent().compactMap { (Message(json: Data($0.utf8))?["results"] as? [Message])?.first?["status"] as? String }
     }
     receive(#"{"type":"session.created"}"#)
-    precondition(session.ready && session.status == "正在聆听")
+    precondition(session.ready && session.status == "正在聆听" && Pulse.felt == [.thump])
+
+    // The user sees that they are heard, and that an answer is on its way, until there is one.
+    func speak(_ peak: Double, _ pieces: Int) {
+      for _ in 0..<pieces { Microphone.send?(Microphone.sound(peak)) }
+      wait(0.05)
+    }
+    speak(0.03, 6)
+    precondition(session.status == "听到你在说话")
+    speak(0.0006, 8)
+    precondition(session.status == "听到了，等待回应")
 
     // An active task is announced by its request until a title exists. The outcome is read aloud.
     receive(#"{"type":"memory.update","update":{"update_id":"u","base_revision":0,"upsert_tasks":[{"id":1,"title":"","request":"打开设置","state":"active"}]}}"#)
+    precondition(session.status == "打开设置" && session.ear.state == .listening)
+    speak(0.03, 6)
+    precondition(session.status == "听到你在说话")  // even in the middle of a task
+    speak(0.0006, 8)
     precondition(session.status == "打开设置")
     receive(#"{"type":"memory.update","update":{"update_id":"v","base_revision":1,"upsert_tasks":[{"id":1,"title":"已打开设置","state":"done","hidden":true}]}}"#)
     precondition(session.status == "已打开设置" && SiriSentence.text == "已打开设置")
@@ -177,12 +376,27 @@ import UIKit
     precondition(session.call?.overlay?.ink.marks.isEmpty == true && results() == ["skipped"])
     receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"b","input_video_capture_ntp_ms":2,\#(ink)}]}"#)
     precondition(session.call?.overlay?.ink.marks.count == 1 && results() == ["succeeded"])
+    wait(0.6)  // a drawing is noted once it can be seen
 
     // The assistant asks, and stops when it is refused.
-    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"c","input_video_capture_ntp_ms":2,"command":{"type":"computer.confirm","message":"删除？"}}]}"#)
-    precondition(session.question?.text == "删除？")
-    session.auth = nil  // or the app would look up the quota
+    receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"c","input_video_capture_ntp_ms":2,"command":{"type":"computer.confirm","at":{"x":{"absolute":96},"y":{"absolute":424}},"ms":1500,"action":"删除"}}]}"#)
+    precondition(session.question?.text == "要让助手“删除”吗？" && Pulse.felt == [.thump, .thump, .alarm])  // listening, done, asking
+    session.accounts = Accounts()  // or the app would look up the quota
     session.call?.decide(false)
     precondition(!session.active && results() == ["failed"])
+
+    // All of it can be read back afterwards, until it is deleted.
+    let dive = session.dives[0]
+    precondition(dive.entries.map(\.kind) == [.request, .result, .step, .reply, .decision], "\(dive.entries)")
+    precondition(dive.title == "打开设置" && dive.outcome == "已打开设置" && Dive.all().first == dive)
+    session.delete(dive)
+    precondition(session.dives.first != dive && Dive.all().first != dive)
+
+    // A dive that never got going leaves nothing behind.
+    session.accounts.add(Account(["access_token": "offline-test"])!)
+    session.start()
+    session.accounts = Accounts()
+    session.stop(error: "连接失败")
+    precondition(session.failure == "连接失败" && session.dives.first != dive && !Dive.all().contains { $0.outcome == "连接失败" })
   }
 }

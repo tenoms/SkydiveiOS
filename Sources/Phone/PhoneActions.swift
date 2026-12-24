@@ -5,15 +5,34 @@ import UIKit
   /// Raw values are the result statuses the service expects.
   enum Outcome: String { case done = "succeeded", invalid = "failed", stale = "skipped" }
 
-  var onInterruption: (() -> Void)?, onTouch: ((CGPoint, UIColor) -> Void)?
+  /// What the finger is doing, for whoever shows it. It travels above the screen, and touches it from pressing to lifting.
+  enum Hand: Equatable { case travels(TimeInterval), presses, slides, lifts, hides }
+
+  /// How fast the finger gets to where it touches next. That is all it may change: on a Mac the pointer can take its time with anything, but here
+  /// a slower swipe is another gesture. The formula and the balanced rate are those of the original, in points a second at a distance of 600.
+  /// A phone is about half as large as the screens those were made for, so each point counts double. Deliberate is half as fast as there, because
+  /// a finger that comes out of nowhere has to be noticed before anybody can step in.
+  enum Speed: String, CaseIterable {
+    case deliberate, balanced, fast
+    var name: String { [.deliberate: "从容", .balanced: "均衡", .fast: "快速"][self]! }
+    func travel(_ distance: Double) -> TimeInterval {
+      let rate: [Speed: Double] = [.deliberate: 1300, .balanced: 5200]
+      return rate[self].map { 600 * log1p(distance * 2 / 100) / log(7) / $0 } ?? 0
+    }
+  }
+
+  var onInterruption: (() -> Void)?, onHand: ((Hand, CGPoint) -> Void)?
   var heldModifiers: [String] { held.compactMap { [0xE0: "ctrl", 0xE1: "shift", 0xE2: "option", 0xE3: "cmd"][$0] } }
   /// Seconds until everything queued so far has finished playing.
   var remaining: TimeInterval { max(0, busyUntil - ProcessInfo.processInfo.systemUptime) }
 
-  private let video: CGSize, enabled: Bool
-  private var pointer: CGPoint?, dragging = false, held = [UInt32]()
+  private(set) var pointer: CGPoint?  // where the last command left it, in video pixels
+  private let video: CGSize, enabled: Bool, speed: Speed
+  private var finger: CGPoint  // where it will be once everything queued has played
+  private var dragging = false, held = [UInt32]()
   private var fingerDown: CGPoint?, keysDown = [UInt32]()  // what the system currently sees pressed
   private var busyUntil: TimeInterval = 0, generation = 0, lastUserTouch: TimeInterval = 0
+  private var pause: TimeInterval = 0  // what the app needs to catch up with the last command
 
   /// USB HID keyboard usages. Lock and volume keys are left out on purpose: together they can trigger Emergency SOS.
   private static let keys: [String: UInt32] = {
@@ -26,8 +45,8 @@ import UIKit
   }()
   private static let modifiers: [String: UInt32] = ["ctrl": 0xE0, "control": 0xE0, "shift": 0xE1, "option": 0xE2, "alt": 0xE2, "cmd": 0xE3, "command": 0xE3, "meta": 0xE3]
 
-  init(video: CGSize, enabled: Bool) {
-    (self.video, self.enabled) = (video, enabled)
+  init(video: CGSize, enabled: Bool, speed: Speed = .fast) {
+    (self.video, self.enabled, self.speed, finger) = (video, enabled, speed, CGPoint(x: video.width / 2, y: video.height / 2))
     if enabled { HID.watchUser { [weak self] in self?.yieldToUser() } }
   }
 
@@ -36,8 +55,19 @@ import UIKit
     HID.watchUser(nil)
   }
 
+  /// Returns at once whether the command makes sense. `report` hears what became of it: played, or dropped because the user stepped in.
   /// `captured` is when the frame the assistant was looking at was taken.
-  func execute(_ command: Message, captured: TimeInterval) -> Outcome {
+  func execute(_ command: Message, captured: TimeInterval, report: @escaping (Outcome) -> Void = { _ in }) -> Outcome {
+    pause = 0
+    let outcome = queue(command, captured)
+    var result = outcome == .done ? .stale : outcome
+    if outcome == .done { play(0) { result = .done } }  // goes the way of the steps before it
+    play(pause)
+    after(remaining + 0.01) { report(result) }
+    return outcome
+  }
+
+  private func queue(_ command: Message, _ captured: TimeInterval) -> Outcome {
     let kind = command.kind, target = target(command)
     switch kind {
     case "sleep", "wait": play(max(0, min(5, (command.num("ms") ?? 0) / 1000)))
@@ -46,32 +76,37 @@ import UIKit
     case _ where captured <= lastUserTouch: return .stale
     case "move":
       guard let target else { return .invalid }
-      if dragging, let pointer { slide(pointer, target, steps: 10, over: 0.18) } else { mark(target, .systemCyan) }
+      if dragging { slide(finger, target, steps: 10, over: 0.18) } else { travel(target) }
       pointer = target
     case "click", "drag":
       guard let p = target ?? pointer else { return .invalid }
       pointer = p
-      mark(p, kind == "click" ? .systemBlue : .systemPurple)
+      travel(p)
       if kind == "drag" {  // finger down; move and release follow
         dragging = true
         touch(.down, p, for: 0.02)
         break
       }
       let long = ["right", "secondary"].contains(command.text("button")), double = (command.num("count") ?? command.num("clicks") ?? 1) >= 2
-      for _ in 0..<(double && !long ? 2 : 1) {
+      for i in 0..<(double && !long ? 2 : 1) {
+        play(i == 0 ? 0 : 0.08)
         touch(.down, p, for: long ? 0.75 : 0.06)
-        touch(.up, p, for: 0.08)
+        touch(.up, p)
       }
+      pause = 0.08
     case "scroll":
       let dx = command.num("dx") ?? 0, dy = command.num("dy") ?? 0, w = video.width, h = video.height
       guard dx != 0 || dy != 0 else { return .invalid }
       let from = target ?? pointer ?? CGPoint(x: w * 0.5, y: h * 0.52), reach = { max(-0.42, min(0.42, $0 / 450 * 0.35)) }
       let to = CGPoint(x: max(w * 0.08, min(w * 0.92, from.x - reach(dx) * w)), y: max(h * 0.12, min(h * 0.88, from.y - reach(dy) * h)))
+      travel(from)
       touch(.down, from, for: 0.016)
       slide(from, to, steps: 17, over: 0.28) { $0 * $0 * (3 - 2 * $0) }
-      touch(.up, to, for: 0.02)
+      touch(.up, to)
+      pause = 0.02
     case "text":
       guard held.isEmpty, !command.text("text").isEmpty else { return .invalid }
+      show(.hides)
       paste(command.text("text"))
     case "press", "hotkey", "symbolic_hotkey":
       guard let name = (command["key"] ?? command["character"] ?? command["name"]) as? String, press(name) else { return .invalid }
@@ -79,7 +114,7 @@ import UIKit
       guard let key = Self.modifiers[command.text("key").lowercased()] else { return .invalid }
       if held.contains(key) { break }
       held.append(key)
-      play(0.03) { [self] in send([key], down: true) }
+      play(0.03) { [self] in send([key], down: true) }  // no pause: the key it is held for comes next
     default: return .invalid
     }
     return .done
@@ -102,6 +137,7 @@ import UIKit
   private func yieldToUser() {
     lastUserTouch = Date().timeIntervalSince1970
     releaseAll()
+    onHand?(.hides, finger)
     onInterruption?()
   }
 
@@ -110,9 +146,13 @@ import UIKit
     held.removeAll(where: keys.contains)
     if name == nil, dragging, let pointer {
       dragging = false
-      touch(.up, pointer, for: 0.03)
+      touch(.up, pointer)
+      pause = 0.03
     }
-    if !keys.isEmpty { play(0.03) { [self] in send(keys.reversed(), down: false) } }
+    if !keys.isEmpty {
+      play(0) { [self] in send(keys.reversed(), down: false) }
+      pause = 0.03
+    }
   }
 
   /// Each coordinate is a plain number, {"absolute": n} or {"relative": n}.
@@ -129,11 +169,20 @@ import UIKit
   private func touchNow(_ phase: HID.Phase, _ p: CGPoint) {
     HID.touch(phase, p.x / video.width, p.y / video.height)
     fingerDown = phase == .up ? nil : p
+    onHand?(phase == .down ? .presses : phase == .move ? .slides : .lifts, p)
   }
-  private func touch(_ phase: HID.Phase, _ p: CGPoint, for seconds: TimeInterval) { play(seconds) { [self] in touchNow(phase, p) } }
-  private func mark(_ p: CGPoint, _ color: UIColor) { play(0) { [self] in onTouch?(p, color) } }
+  private func touch(_ phase: HID.Phase, _ p: CGPoint, for seconds: TimeInterval = 0) { play(seconds) { [self] in touchNow(phase, p) } }
+  private func show(_ hand: Hand, for seconds: TimeInterval = 0) { play(seconds) { [self, finger] in onHand?(hand, finger) } }
+
+  /// Brings the finger above the place it is about to touch, unless it is there already.
+  private func travel(_ p: CGPoint) {
+    let seconds = speed.travel(hypot(p.x - finger.x, p.y - finger.y))
+    finger = p
+    show(.travels(seconds), for: seconds)
+  }
 
   private func slide(_ a: CGPoint, _ b: CGPoint, steps: Int, over seconds: TimeInterval, easing: (CGFloat) -> CGFloat = { $0 }) {
+    finger = b
     for i in 1...steps {
       let t = easing(CGFloat(i) / CGFloat(steps))
       touch(.move, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), for: seconds / Double(steps))
@@ -148,20 +197,25 @@ import UIKit
   private func stroke(_ key: UInt32, with modifiers: [UInt32]) {
     play(0.025) { [self] in send(modifiers, down: true) }
     play(0.045) { [self] in send([key], down: true) }
-    play(0.03) { [self] in send([key] + modifiers.reversed(), down: false) }
+    play(0) { [self] in send([key] + modifiers.reversed(), down: false) }
+    pause = 0.03
   }
 
   private func paste(_ text: String) {
     play(0.08) { UIPasteboard.general.string = text }
     stroke(Self.keys["v"]!, with: [Self.modifiers["cmd"]!])
-    play(0.25)  // let the app read the clipboard before anything else is typed
+    pause = 0.28  // let the app read the clipboard before anything else is typed
   }
 
   /// A key name, a single character, or a combination such as "cmd+a".
   private func press(_ name: String) -> Bool {
     switch name.lowercased() {
-    case "home", "escape", "esc", "show_desktop": play(0.3, HID.pressHome)
-    case "mission_control", "app_switcher": play(0.7, HID.openAppSwitcher)
+    case "home", "escape", "esc", "show_desktop":
+      play(0.1, HID.pressHome)
+      pause = 0.2
+    case "mission_control", "app_switcher":
+      play(0.63, HID.openAppSwitcher)
+      pause = 0.07
     default:
       let parts = name.count == 1 ? [name] : name.split(separator: "+").map(String.init), last = parts.last ?? ""
       var modifiers = parts.dropLast().compactMap { Self.modifiers[$0.lowercased()] }

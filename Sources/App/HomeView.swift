@@ -1,128 +1,176 @@
 import SwiftUI
 
+/// Holds the interface, and keeps the clock readable: white over the bare sky, elsewhere as the phone has it.
+final class HomeController: UIHostingController<HomeView> {
+  private var isOnSky = true { didSet { setNeedsStatusBarAppearanceUpdate() } }
+  override var childForStatusBarStyle: UIViewController? { nil }
+  override var preferredStatusBarStyle: UIStatusBarStyle { isOnSky ? .lightContent : .default }
+
+  init() {
+    super.init(rootView: HomeView { _ in })
+    rootView = HomeView { [weak self] in self?.isOnSky = $0 }
+  }
+  required init?(coder: NSCoder) { nil }
+}
+
 struct HomeView: View {
+  let onSky: (Bool) -> Void
   @StateObject private var session = Session()
-  @State private var showAccount = false
-  @State private var showSettings = false
-  @State private var draft = ""
+  @State private var path = [Dive]()
+  @State private var settings: SettingsView.Page?
+  @State private var isReading = false  // the list has been pulled up to the clock
+  @Namespace private var places
+  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    NavigationView {
-      ScrollView {
-        VStack(spacing: 14) {
-          status
-          HStack(spacing: 10) { controls }.buttonStyle(.bordered)
-          if let question = session.question?.text {
-            VStack(spacing: 10) {
-              Text(question).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-              HStack {
-                Button("拒绝并停止", role: .destructive) { session.call?.decide(false) }.buttonStyle(.bordered)
-                Spacer()
-                Button("允许继续") { session.call?.decide(true) }.buttonStyle(.borderedProminent)
-              }
-            }
-            .card(.orange.opacity(0.15))
-          }
-          if let failure = session.failure {
-            HStack {
-              Text(failure).foregroundColor(.red)
-              Spacer()
-              Button("关闭") { session.failure = nil }
-            }
-            .font(.caption).card(.red.opacity(0.1), padding: 12)
-          }
-          if !session.response.isEmpty { section("助手回复", spacing: 4) { Text(session.response).font(.callout) } }
-          section("本机能力快捷检查", spacing: 8) {
-            HStack(spacing: 8) {
-              Button("抓一帧测试") { session.log("抓屏结果: \(ScreenCapture(size: CGSize(width: 360, height: 780)).frame() != nil ? "OK" : "FAIL")") }
-              Button("返回桌面", action: HID.pressHome)
-              Button("多任务", action: HID.openAppSwitcher)
-            }
-            .buttonStyle(.bordered).font(.caption)
-          }
-          section("运行日志", spacing: 6, onClear: session.logs.isEmpty ? nil : { session.logs.removeAll() }) {
-            if session.logs.isEmpty { Text("暂无日志").font(.caption2).foregroundColor(.secondary) }
-            ForEach(Array(session.logs.prefix(16).enumerated()), id: \.offset) { Text($1).font(.system(size: 11, design: .monospaced)) }
-          }
+    NavigationStack(path: $path) {
+      ZStack {
+        LinearGradient(colors: Daylight.palette(isDark: scheme == .dark).prefix(2).map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) },
+                       startPoint: .top, endPoint: .bottom).ignoresSafeArea()  // until the sky is there
+        Sky(pace: !session.active ? .floating : session.ready ? .gliding : .falling, isCovered: isReading || !path.isEmpty || settings != nil) { [weak session] in session?.ear.loudness ?? 0 }
+          .ignoresSafeArea()
+        if session.active {
+          LiveView(session: session, places: places).transition(.asymmetric(insertion: .identity, removal: .opacity))
+        } else {
+          ground.transition(.asymmetric(insertion: .identity, removal: .opacity))
         }
-        .padding(14)
       }
-      .background(Color(.systemGroupedBackground).ignoresSafeArea())
-      .navigationTitle("Skydive")
-      .toolbar {
-        ToolbarItem(placement: .navigationBarLeading) {
-          Button { showAccount = true } label: { Image(systemName: session.auth == nil ? "person.badge.plus" : "person.crop.circle.fill") }
-            .accessibilityLabel(session.auth == nil ? "导入账号" : "账号")
-        }
-        ToolbarItem(placement: .navigationBarTrailing) { Button { showSettings = true } label: { Image(systemName: "gearshape") } }
-      }
-      .sheet(isPresented: $showAccount) { AccountSheet(session: session, draft: $draft) }
-      .sheet(isPresented: $showSettings) { SettingsSheet(session: session) }
-      .onAppear(perform: session.refreshQuota)
+      .animation(.spring(response: 0.7, dampingFraction: 0.82), value: session.active)
+      .toolbar(.hidden, for: .navigationBar)
+      .navigationDestination(for: Dive.self) { dive in DiveView(dive: dive) { session.delete(dive) } }
     }
-    .navigationViewStyle(.stack)
+    .tint(.words)
+    .sheet(item: $settings) { SettingsView(session: session, start: $0) }
+    .onAppear(perform: session.refreshQuotas)
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in session.refreshQuotas() }
+    .onChange(of: path.isEmpty && !session.active && !isReading, perform: onSky)
   }
 
-  private var status: some View {
-    VStack(spacing: 10) {
-      HStack {
-        Circle().fill(session.ready ? Color.green : session.active ? .orange : .gray).frame(width: 10, height: 10)
-        Text(session.status).font(.headline).lineLimit(2)
-        Spacer()
-        if let quota = session.quotaText {
-          Text(quota).font(.caption2.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Capsule().fill(Color.cyan.opacity(0.18))).foregroundColor(.cyan)
+  /// Before the jump: the handle among the clouds, and past dives below it.
+  private var ground: some View {
+    GeometryReader { screen in
+      ScrollView(showsIndicators: false) {
+        VStack(spacing: 0) {
+          GeometryReader { place in
+            let pulled = max(0, -Double(place.frame(in: .named("ground")).minY))
+            takeoff.opacity(1 - pulled / 320).offset(y: pulled * 0.45).onChange(of: pulled + 12 > place.size.height) { isReading = $0 }
+          }
+          .frame(height: max(420, screen.size.height - 164))
+          DiveList(session: session).frame(minHeight: screen.size.height, alignment: .top)
+            .pane(34).arrives()
+            .padding(.bottom, -screen.safeAreaInsets.bottom - 34)
         }
       }
-      if session.active {
-        HStack(spacing: 14) {
-          Label("\(session.frameCount) 帧", systemImage: "video")
-          if let delay = session.rttMs { Label("\(Int(delay)) ms", systemImage: "wifi") }
-          session.controlEnabled ? Label("可控", systemImage: "hand.tap") : Label("仅看屏", systemImage: "eye")
+      .coordinateSpace(name: "ground")
+      .overlay(alignment: .top) {
+        LinearGradient(colors: [.pane, .pane.opacity(0)], startPoint: .center, endPoint: .bottom)
+          .frame(height: screen.safeAreaInsets.top).ignoresSafeArea().allowsHitTesting(false).opacity(isReading ? 1 : 0)
+      }
+    }
+  }
+
+  private var takeoff: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Group {
+        HStack {
+          AccountMenu(session: session) { settings = .accounts }
           Spacer()
+          Button { settings = .overview } label: { Image(systemName: "gearshape.fill").font(.title3).frame(width: 44, height: 44) }
+            .foregroundColor(.white.opacity(0.9)).accessibilityLabel("设置")
         }
-        .font(.caption).foregroundColor(.secondary)
-      } else if session.auth == nil || !HID.isAvailable {
-        Text(session.auth == nil ? "首次使用请点击左上角「导入账号」，粘贴或选择 Mac 上 ~/.codex/auth.json 文件。" : "未检测到巨魔私有权限，请确保通过 TrollStore 安装本应用。")
-          .font(.caption).foregroundColor(session.auth == nil ? .orange : .red).frame(maxWidth: .infinity, alignment: .leading)
+        Text(session.account == nil ? "先导入账号，\n就能开始" : "\(Date().greeting)，\n想让手机做什么？")
+          .font(.system(size: 36, weight: .bold)).lineSpacing(4).padding(.top, 20)
+        if let warning = session.failure ?? (HID.isAvailable ? nil : "没有检测到 TrollStore 权限，助手能说话，但不能操作手机。") {
+          Label(warning, systemImage: "exclamationmark.circle.fill").font(.subheadline).foregroundColor(.words).padding(14).pane(18).padding(.top, 18)
+            .onTapGesture { session.failure = nil }
+        }
       }
+      .arrives()
+      Spacer()
+      Handle(symbol: session.account == nil ? "person.badge.plus" : "mic.fill", colour: .azure, size: 104) { session.account == nil ? settings = .accounts : session.start() }
+        .matchedGeometryEffect(id: "handle", in: places).accessibilityLabel(session.account == nil ? "导入账号" : "开始说话").frame(maxWidth: .infinity)
+      Spacer().frame(height: 56)
     }
-    .card()
-  }
-
-  @ViewBuilder private var controls: some View {
-    if session.active {
-      Button { session.call?.setMuted(!session.muted) } label: {
-        Label(session.muted ? "开启麦克风" : "静音", systemImage: session.muted ? "mic.slash.fill" : "mic.fill").frame(maxWidth: .infinity).padding(.vertical, 10)
-      }
-      Button { session.speaksReplies.toggle() } label: {
-        Image(systemName: session.speaksReplies ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 24).padding(.vertical, 10)
-      }
-      .accessibilityLabel(session.speaksReplies ? "关闭语音播报" : "开启语音播报")
-      Button { session.call?.overlay?.ink.clear() } label: { Image(systemName: "eraser.fill").padding(.vertical, 10).padding(.horizontal, 12) }
-      Button(role: .destructive) { session.stop() } label: { Label("停止", systemImage: "stop.fill").padding(.vertical, 10).padding(.horizontal, 12) }
-        .buttonStyle(.borderedProminent)
-    } else {
-      Button(action: session.start) { Label("开始语音控制", systemImage: "mic.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 12) }
-        .buttonStyle(.borderedProminent).disabled(session.auth == nil)
-    }
-  }
-
-  private func section<Content: View>(_ title: String, spacing: CGFloat, onClear: (() -> Void)? = nil, @ViewBuilder content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: spacing) {
-      HStack {
-        Text(title).font(.caption.weight(.semibold)).foregroundColor(.secondary)
-        Spacer()
-        if let onClear { Button("清空", action: onClear).font(.caption2) }
-      }
-      content()
-    }
-    .card()
+    .foregroundColor(.white).padding(.horizontal, 24)
   }
 }
 
-private extension View {
-  func card(_ color: Color = Color(.secondarySystemGroupedBackground), padding: CGFloat = 14) -> some View {
-    self.padding(padding).background(RoundedRectangle(cornerRadius: padding).fill(color))
+/// Past dives by day, each with what was asked, how it went and what the screen looked like.
+private struct DiveList: View {
+  @ObservedObject var session: Session
+
+  var body: some View {
+    LazyVStack(alignment: .leading, spacing: 0) {
+      Text("记录").font(.title2.bold()).foregroundColor(.words).padding(.vertical, 22)
+      if session.dives.isEmpty {
+        Text(session.keepsDives ? "每次从开始到结束，做过的事都会记在这里。" : "记录已关闭，做过的事不会留下来。").foregroundColor(.words.opacity(0.7))
+        if !session.keepsDives { Button("打开记录") { session.keepsDives = true }.font(.body.weight(.semibold)).padding(.top, 12) }
+      }
+      ForEach(session.dives.split(keeping: { Calendar.current.isDate($0.start, inSameDayAs: $1.start) }), id: \.first!.id) { day in
+        Text(day[0].start.dayName).font(.subheadline.weight(.medium)).foregroundColor(.words.opacity(0.6)).padding(.bottom, 4)
+        ForEach(day) { dive in
+          NavigationLink(value: dive) { row(dive) }.buttonStyle(Pressable())
+            .contextMenu { Button("删除", role: .destructive) { withAnimation { session.delete(dive) } } }
+        }
+        Spacer().frame(height: 24)
+      }
+    }
+    .padding(.horizontal, 24)
+  }
+
+  private func row(_ dive: Dive) -> some View {
+    HStack(spacing: 14) {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(dive.title).font(.body.weight(.semibold)).lineLimit(2)
+        if let outcome = dive.outcome, outcome != dive.title { Text(outcome).font(.subheadline).foregroundColor(.words.opacity(0.72)).lineLimit(2) }
+        DiveFacts(dive: dive)
+      }
+      .multilineTextAlignment(.leading)
+      Spacer(minLength: 0)
+      if !dive.pictured.isEmpty { prints(dive) }
+    }
+    .foregroundColor(.words).padding(.vertical, 8).contentShape(Rectangle())
+  }
+
+  /// The last few screens, fanned out like photographs on a table.
+  private func prints(_ dive: Dive) -> some View {
+    ZStack {
+      ForEach(Array(dive.pictured.suffix(3).enumerated()), id: \.element.id) { i, step in
+        let place = Double(i) - Double(min(3, dive.pictured.count) - 1) / 2
+        Shot(url: dive.picture(of: step), width: 38).rotationEffect(.degrees(place * 7)).offset(x: place * 17)
+      }
+    }
+    .frame(width: 80, height: 88)
+  }
+}
+
+/// When it began, how long it took and how much was done.
+struct DiveFacts: View {
+  let dive: Dive
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Text(dive.start, style: .time)
+      Text(Duration.seconds(dive.end.timeIntervalSince(dive.start).rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow)))
+      if !dive.steps.isEmpty { Text("\(dive.steps.count) 步") }
+    }
+    .font(.footnote).monospacedDigit().foregroundColor(.words.opacity(0.6))
+  }
+}
+
+private extension Date {
+  var greeting: String {
+    switch Calendar.current.component(.hour, from: self) {
+    case 5..<9: "早上好"
+    case 9..<18: "你好"
+    default: "晚上好"
+    }
+  }
+
+  /// "今天", "昨天", or the date.
+  var dayName: String {
+    let format = DateFormatter()
+    (format.dateStyle, format.doesRelativeDateFormatting) = (.long, true)
+    return format.string(from: self)
   }
 }

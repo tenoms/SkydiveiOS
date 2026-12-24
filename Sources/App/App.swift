@@ -6,7 +6,7 @@ import SwiftUI
 
   func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     window = UIWindow(frame: UIScreen.main.bounds)
-    window?.rootViewController = UIHostingController(rootView: HomeView())
+    window?.rootViewController = HomeController()
     window?.makeKeyAndVisible()
     return true
   }
