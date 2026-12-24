@@ -4,7 +4,7 @@ import Foundation
 /// says that it heard something. The phone also records speech so quietly that the service can miss it, so every voice is brought to
 /// the same loudness here.
 @MainActor final class Ear: ObservableObject {
-  enum State { case closed, listening, hearing, waiting, unanswered, reading, deaf }
+  enum State: String, Codable { case closed, listening, hearing, waiting, unanswered, reading, deaf }
 
   static let slice = 480  // 20 ms at 24 kHz
   @Published private(set) var state = State.closed
@@ -89,6 +89,15 @@ import Foundation
 // MARK: What there is to see
 
 extension Ear {
+  /// All of it, for the app when the call runs in a process of its own.
+  struct Sound: Codable { let state: State, levels: [Float], total: Int, end: Date }
+  var sound: Sound {
+    get { Sound(state: state, levels: levels, total: total, end: end) }
+    set {
+      (levels, total, end) = (newValue.levels, newValue.total, newValue.end)
+      if state != newValue.state { state = newValue.state }
+    }
+  }
   /// Of the user's voice right now, 0...1.
   var loudness: Float { state == .hearing ? levels.suffix(5).max() ?? 0 : 0 }
   /// How many slices had been spoken at that moment.

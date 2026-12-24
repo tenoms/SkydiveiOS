@@ -41,9 +41,16 @@ struct HomeView: View {
     }
     .tint(.words)
     .sheet(item: $settings) { SettingsView(session: session, start: $0) }
-    .onAppear(perform: session.refreshQuotas)
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in session.refreshQuotas() }
+    .onAppear(perform: arrive)
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in arrive() }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in session.isAway = true }
     .onChange(of: path.isEmpty && !session.active && !isReading, perform: onSky)
+  }
+
+  private func arrive() {
+    session.isAway = false
+    session.join()
+    session.refreshQuotas()
   }
 
   /// Before the jump: the handle among the clouds, and past dives below it.

@@ -22,7 +22,7 @@
 | 目录 | 内容 |
 |---|---|
 | `Sources/App` | 界面：`HomeView` 主页与记录列表，`LiveView` 进行中，`DiveView` 一次过程的对话与回放，`SettingsView` 设置，`Sky` 背景的天空（Metal） |
-| `Sources/Session` | `Session` 是界面看到的状态；`Call` 是一次连接，处理服务端消息和指令；`Service` 是两个 HTTPS 请求；`Dive` 是一次过程的完整记录；另有登录态 |
+| `Sources/Session` | `Session` 是界面看到的状态；`Call` 是一次连接，处理服务端消息和指令；`Outpost` 让它在独立的进程里运行，`Line` 把那个进程和 App 连起来；`Service` 是两个 HTTPS 请求；`Dive` 是一次过程的完整记录；另有登录态 |
 | `Sources/Phone` | 手机操作：指令回放、HID 触控按键、抓屏、悬浮层与标注。`PrivateAPI.h` 声明用到的系统私有函数 |
 | `Sources/Voice` | 麦克风、听觉（`Ear`：拉平音量、判断是否听到人声和回应）、播报、Siri 嗓音 |
 | `Sources/WebRTC` | 连接、带时间戳的 H.264 编码器、音频输入 |
@@ -45,7 +45,8 @@
 2. 打开 **Skydive**，点蓝色按钮导入账号，粘贴或从文件导入 Mac 上 `~/.codex/auth.json` 的内容。
 3. 可先在 **「设置 → 诊断」** 里截取屏幕、回到桌面、打开多任务，确认权限生效。
 4. 点蓝色麦克风按钮启动语音会话（iOS 端精简掉了文字任务输入框，但仍保留 `computer.text` 剪贴板粘贴能力供助手向其他 App 输入中文）；切回桌面或其他 App 后，顶部小胶囊状态栏与屏幕标注仍会通过系统级托管窗口浮在最上层，助手可直接操作手机。
-5. 回到 **Skydive** 再点橙色按钮结束。这次过程会出现在主页的 **「记录」** 里。
+5. 在多任务里划掉 Skydive，通话也不会断（可在设置中关闭）。
+6. 回到 **Skydive** 再点橙色按钮结束，或者直接让助手挂断。这次过程会出现在主页的 **「记录」** 里。
 
 ## 已在 iOS 16.3.1 实测通过的能力
 
@@ -56,6 +57,14 @@
 - 中文文字输入（`UIPasteboard` + `HID ⌘V`）
 - 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
+
+## 2.1 的改动
+
+- **划掉后继续通话**：「设置 → 划掉后继续通话」，默认打开，下次开始时生效。打开时，通话在独立的进程里运行：麦克风、画面、操作、朗读和悬浮状态条都在那里，App 只负责显示和传达你的操作。重新打开 App 会直接回到进行中的通话。关闭时和以前一样在 App 里运行，划掉就结束。
+- **为什么要独立的进程**：在多任务里划掉，SpringBoard 会以 40 级强制结束 App，后台播放之类的保活都挡不住。给 App 自己申请 50 级的 `RBSResistTerminationGrant` 能活下来，但 SpringBoard 会一直等它退出，图标从此点不开。独立的进程不归 SpringBoard 管，做法来自 [TrollSpeed](https://github.com/Lessica/TrollSpeed)；它必须单独成一个进程组，否则系统会连同 App 一起清掉。
+- **不会失控**：通话结束，进程随即退出。App 一直没能连上时，它会在 6 秒后自行结束；它卡死时，点停止 3 秒后会被强制结束。
+- **权限**：独立的进程不算前台 App，录音需要 `com.apple.private.mediaexperience.startrecordinginthebackground.allow`。麦克风权限也直接写进了 `entitlements.plist`，因此首次使用不再弹出询问。
+- **连接**：两边通过 `/tmp` 里的 Unix 套接字相连，其他 App 受沙盒限制无法访问。只有 App 在前台时才连着，所以它同时说明了要不要显示悬浮状态条。Network 框架的 WebSocket 分帧在 Unix 套接字上会崩溃（iOS 16.2），所以每条消息前自带长度。
 
 ## 2.0 的改动
 

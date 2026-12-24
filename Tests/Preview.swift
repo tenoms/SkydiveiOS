@@ -4,13 +4,20 @@ import SwiftUI
 @main final class Preview: UIResponder, UIApplicationDelegate {
   var window: UIWindow?
 
+  /// The assistant is ready in both processes, and gets to work in the one with the call.
+  static func main() {
+    let assistant = Preview()
+    Task { while true { await assistant.play() } }
+    Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { assistant.speak() } }
+    if Outpost.isHere { Outpost.run() }
+    _ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(Self.self))
+  }
+
   func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     if Accounts.load().all.isEmpty { try? Service.accounts.save() }
     window = UIWindow(frame: UIScreen.main.bounds)
     window?.rootViewController = HomeController()
     window?.makeKeyAndVisible()
-    Task { while true { await play() } }
-    Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { self.speak() } }
     return true
   }
 

@@ -63,8 +63,8 @@ struct LiveView: View {
     VStack(alignment: .leading, spacing: 16) {
       Text(question).font(.headline)
       HStack(spacing: 10) {
-        answer("拒绝并结束", .words.opacity(0.1), .words) { session.call?.decide(false) }
-        answer("允许", .azure, .white) { session.call?.decide(true) }
+        answer("拒绝并结束", .words.opacity(0.1), .words) { session.carryOut(.refuse) }
+        answer("允许", .azure, .white) { session.carryOut(.allow) }
       }
     }
     .padding(18).pane().padding(.horizontal, 16).transition(.move(edge: .bottom).combined(with: .opacity))
@@ -77,16 +77,16 @@ struct LiveView: View {
   private var controls: some View {
     HStack {
       Group {
-        control(session.muted ? "打开麦克风" : "静音", session.muted ? "mic.slash.fill" : "mic.fill", isOff: session.muted) { session.call?.setMuted(!session.muted) }
+        control(session.muted ? "打开麦克风" : "静音", session.muted ? "mic.slash.fill" : "mic.fill", isOff: session.muted) { session.carryOut(session.muted ? .unmute : .mute) }
           .disabled(!session.ready)
         Spacer()
         control(session.speaksReplies ? "关闭朗读" : "打开朗读", session.speaksReplies ? "speaker.wave.2.fill" : "speaker.slash.fill", isOff: !session.speaksReplies) { session.speaksReplies.toggle() }
         Spacer()
-        control("擦掉标注", "eraser.fill") { session.call?.overlay?.ink.clear() }
+        control("擦掉标注", "eraser.fill") { session.carryOut(.wipe) }
       }
       .arrives()
       Spacer()
-      Handle(symbol: "stop.fill", colour: .ripcord, size: 72) { session.stop() }.matchedGeometryEffect(id: "handle", in: places).accessibilityLabel("结束")
+      Handle(symbol: "stop.fill", colour: .ripcord, size: 72) { session.carryOut(.stop) }.matchedGeometryEffect(id: "handle", in: places).accessibilityLabel("结束")
     }
     .padding(.horizontal, 24).padding(.vertical, 14)
   }

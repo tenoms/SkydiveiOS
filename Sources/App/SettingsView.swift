@@ -36,6 +36,11 @@ struct SettingsView: View {
           Text((showsSpeed ? "操作速度是助手的手指移到目标有多快：“从容”让你看清它要点哪里，来得及接手；“快速”直接点下去。滑动本身的快慢不变。" : "") + "下次开始时生效。")
         }
         Section {
+          Toggle("划掉后继续通话", isOn: $session.outlivesApp)
+        } footer: {
+          Text("通话在独立的进程里运行，在多任务里划掉 Skydive 也不会断。要结束，就重新打开 Skydive 点停止，或者让助手挂断。下次开始时生效。")
+        }
+        Section {
           Toggle("振动提示", isOn: $session.vibrates)
         } footer: {
           Text("在其他 App 里也能感觉到：一下是可以说话了，或者事情做完了；连续几下是需要你确认，或者出了问题。")

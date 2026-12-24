@@ -15,11 +15,15 @@ func appFile(_ name: String) -> URL {
   return folder.appendingPathComponent(name)
 }
 
+private func load(_ framework: String) -> UnsafeMutableRawPointer? { dlopen("/System/Library/PrivateFrameworks/\(framework).framework/\(framework)", RTLD_LAZY) }
+
 /// A class of a private framework, seen through a protocol that lists only what is used of it.
 func systemClass<T>(_ name: String, in framework: String, as type: T.Type) -> T? {
-  dlopen("/System/Library/PrivateFrameworks/\(framework).framework/\(framework)", RTLD_LAZY)
+  _ = load(framework)
   return NSClassFromString(name).map { unsafeBitCast($0, to: type) }
 }
+
+func systemFunction<T>(_ name: String, in framework: String, as type: T.Type) -> T? { dlsym(load(framework), name).map { unsafeBitCast($0, to: type) } }
 
 /// The portrait screen in points, and the size of the video sent to the service. Commands use video pixels.
 struct PhoneScreen {

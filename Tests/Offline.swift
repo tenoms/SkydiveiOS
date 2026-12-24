@@ -23,6 +23,7 @@ import UIKit
     speeds()
     hearing()
     conversation()
+    outpost()
     speech()
     loudness()
     accounts()
@@ -147,6 +148,56 @@ import UIKit
     let stopped = play(click, at: .deliberate, interruptedAfter: 0.15)
     precondition(stopped.outcome == .stale && stopped.hands.last?.hand == .hides && recent().isEmpty)
     precondition(play(click, at: .deliberate, interruptedAfter: 0.55).outcome == .done && recent() == tap)
+  }
+
+  /// A call that runs on its own, with the app coming and going. Both ends are in this process, joined by the real line.
+  static func outpost() {
+    let before = Accounts.load()
+    var accounts = Accounts()
+    accounts.add(Account(["access_token": "offline-test"])!)
+    try! accounts.save()
+    var hasLeft = false
+    let app = Session(), outpost = Outpost { hasLeft = true }, call = outpost.session
+    func receive(_ json: String) { Peer.current?.onEvent(.message(json)) }
+    app.join()
+    receive(#"{"type":"session.created"}"#)
+    wait(0.4)
+    precondition(app.active && app.ready && app.now == call.now && !call.isAway && app.call == nil, "\(app.now)")
+
+    // The app shows what is heard, and what it asks for is done over there.
+    for _ in 0..<6 { Microphone.send?(Microphone.sound(0.03)) }
+    wait(0.3)
+    precondition(app.ear.state == .hearing && app.ear.loudness > 0.5 && app.status == "听到你在说话")
+    app.carryOut(.mute)
+    app.carryOut(.hush)
+    wait(0.3)
+    precondition(call.muted && app.muted && app.ear.state == .closed && !call.speaksReplies)
+    app.carryOut(.speak)
+
+    // The app goes, and the call goes on. Another one finds it as it is.
+    app.isAway = true
+    wait(0.3)
+    precondition(call.active && call.isAway)
+    receive(#"{"type":"memory.update","update":{"update_id":"u","base_revision":0,"upsert_tasks":[{"id":1,"title":"","request":"打开设置","state":"active"}]}}"#)
+    let next = Session()
+    next.join()
+    wait(0.4)
+    precondition(next.active && next.dive?.title == "打开设置" && !call.isAway)
+
+    // It ends for good, whether or not anybody watches, and that is not mistaken for a failure.
+    call.accounts = Accounts()  // or it would look up the quota
+    next.accounts = Accounts()
+    app.accounts = Accounts()
+    next.carryOut(.stop)
+    wait(0.4)
+    precondition(!next.active && !call.active && next.failure == nil && next.dives.first?.title == "打开设置")
+    app.isAway = false
+    app.join()
+    wait(1.2)
+    precondition(!app.active && app.failure == nil && hasLeft, "\(app.now)")
+    app.delete(app.dives[0])
+    try! before.save()
+    Pulse.felt = []
   }
 
   static func speech() {
@@ -338,7 +389,7 @@ import UIKit
 
   static func conversation() {
     let session = Session()
-    (session.accounts, session.speaksReplies, session.showOverlay, session.keepsDives) = (Accounts(), true, true, true)
+    (session.accounts, session.speaksReplies, session.showOverlay, session.keepsDives, session.outlivesApp) = (Accounts(), true, true, true, false)
     session.accounts.add(Account(["access_token": "offline-test"])!)
     session.start()
     func receive(_ json: String) { Peer.current?.onEvent(.message(json)) }

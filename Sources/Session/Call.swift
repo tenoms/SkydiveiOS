@@ -150,11 +150,11 @@ import UIKit
   }
 
   func decide(_ allow: Bool) {
-    guard let (id, question) = session.question else { return }
+    guard let question = session.question else { return }
     session.question = nil
-    session.note(.init(kind: .reply, text: question))
+    session.note(.init(kind: .reply, text: question.text))
     session.note(.init(kind: .decision, text: allow ? "允许" : "拒绝"))
-    answer(id, allow ? .done : .invalid)
+    answer(question.id, allow ? .done : .invalid)
     allow ? rest() : session.stop()
   }
 
@@ -276,7 +276,7 @@ import UIKit
       // The assistant names what it is about to do, and where. It goes ahead by itself once it hears that the user agrees.
       let action = command.text("action"), question = action.isEmpty ? "确认继续执行此操作？" : "要让助手“\(action)”吗？"
       if let place = command["at"] as? Message { _ = actions.execute(place.merging(["type": "computer.move"]) { $1 }, captured: captured) }
-      session.question = (id, question)
+      session.question = .init(id: id, text: question)
       show("等待确认", .systemOrange)
       session.pulse(.alarm)
       session.say("需要你确认。\(question)")

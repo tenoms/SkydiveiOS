@@ -9,6 +9,7 @@ import NaturalLanguage
   /// Whether the microphone would currently pick up our own voice. It always expires by itself, so a
   /// callback the system never delivers cannot leave the assistant deaf.
   var isEchoing: Bool { now < echoUntil }
+  var isSpeaking: Bool { current != nil && now < deadline }
 
   private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
   private let engine = AVAudioEngine(), player = AVAudioPlayerNode(), synthesizer = AVSpeechSynthesizer(), loudness = Loudness()

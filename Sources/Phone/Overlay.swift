@@ -1,12 +1,10 @@
-import Combine
 import UIKit
 
 /// The pass-through layer above every app: a status pill, the assistant's finger and the annotation canvas.
 @MainActor final class Overlay {
   let ink: InkCanvas
   private let screen: PhoneScreen, window: SystemWindow, finger: Fingertip
-  private let dot = UIView(frame: CGRect(x: 13, y: 13, width: 8, height: 8)), label = UILabel()
-  private var watches = Set<AnyCancellable>()
+  private let pill = UIView(), dot = UIView(frame: CGRect(x: 13, y: 13, width: 8, height: 8)), label = UILabel()
   private static let host = systemClass("SBSAccessibilityWindowHostingController", in: "SpringBoardServices", as: WindowHost.Type.self)?.init()
   private var context: UInt32 { window.value(forKey: "_contextId") as? UInt32 ?? 0 }
 
@@ -20,7 +18,6 @@ import UIKit
     let root = window.rootViewController!.view!
 
     // Sits just below the Dynamic Island / notch.
-    let pill = UIView()
     pill.backgroundColor = UIColor(white: 0, alpha: 0.92)
     (pill.layer.cornerRadius, pill.layer.borderWidth, pill.layer.borderColor) = (17, 0.5, UIColor.white.withAlphaComponent(0.18).cgColor)
     (dot.layer.cornerRadius, label.font, label.textColor) = (4, .systemFont(ofSize: 13, weight: .semibold), .white)
@@ -33,14 +30,13 @@ import UIKit
       label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 29), label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -15),
       label.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
     ])
-    // Over this app, where every dive begins, the pill would only repeat what is on the screen.
     pill.alpha = 0
-    for (moment, alpha) in [(UIApplication.didEnterBackgroundNotification, 1.0), (UIApplication.willEnterForegroundNotification, 0)] {
-      NotificationCenter.default.publisher(for: moment).sink { _ in UIView.animate(withDuration: 0.3) { pill.alpha = alpha } }.store(in: &watches)
-    }
     window.isHidden = false
     Self.host?.registerWindow(withContextID: context, atLevel: 10_000_010)
   }
+
+  /// Over this app, where every dive begins, the pill would only repeat what is on the screen.
+  func reveal(_ isAway: Bool) { UIView.animate(withDuration: 0.3) { self.pill.alpha = isAway ? 1 : 0 } }
 
   func show(_ text: String, _ color: UIColor) {
     UIView.transition(with: label, duration: 0.25, options: .transitionCrossDissolve) { self.label.text = text }
