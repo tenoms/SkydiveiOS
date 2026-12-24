@@ -26,8 +26,13 @@ import UIKit
   /// Seconds until everything queued so far has finished playing.
   var remaining: TimeInterval { max(0, busyUntil - ProcessInfo.processInfo.systemUptime) }
 
+  /// When it turns, whatever was under way was meant for another picture.
+  var screen: PhoneScreen {
+    willSet { letGo() }
+    didSet { (pointer, finger) = (nil, screen.middle) }
+  }
   private(set) var pointer: CGPoint?  // where the last command left it, in video pixels
-  private let video: CGSize, enabled: Bool, speed: Speed
+  private let enabled: Bool, speed: Speed
   private var finger: CGPoint  // where it will be once everything queued has played
   private var dragging = false, held = [UInt32]()
   private var fingerDown: CGPoint?, keysDown = [UInt32]()  // what the system currently sees pressed
@@ -45,8 +50,8 @@ import UIKit
   }()
   private static let modifiers: [String: UInt32] = ["ctrl": 0xE0, "control": 0xE0, "shift": 0xE1, "option": 0xE2, "alt": 0xE2, "cmd": 0xE3, "command": 0xE3, "meta": 0xE3]
 
-  init(video: CGSize, enabled: Bool, speed: Speed = .fast) {
-    (self.video, self.enabled, self.speed, finger) = (video, enabled, speed, CGPoint(x: video.width / 2, y: video.height / 2))
+  init(_ screen: PhoneScreen, enabled: Bool, speed: Speed = .fast) {
+    (self.screen, self.enabled, self.speed, finger) = (screen, enabled, speed, screen.middle)
     if enabled { HID.watchUser { [weak self] in self?.yieldToUser() } }
   }
 
@@ -95,7 +100,7 @@ import UIKit
       }
       pause = 0.08
     case "scroll":
-      let dx = command.num("dx") ?? 0, dy = command.num("dy") ?? 0, w = video.width, h = video.height
+      let dx = command.num("dx") ?? 0, dy = command.num("dy") ?? 0, w = screen.video.width, h = screen.video.height
       guard dx != 0 || dy != 0 else { return .invalid }
       let from = target ?? pointer ?? CGPoint(x: w * 0.5, y: h * 0.52), reach = { max(-0.42, min(0.42, $0 / 450 * 0.35)) }
       let to = CGPoint(x: max(w * 0.08, min(w * 0.92, from.x - reach(dx) * w)), y: max(h * 0.12, min(h * 0.88, from.y - reach(dy) * h)))
@@ -134,10 +139,14 @@ import UIKit
     send(keysDown.reversed(), down: false)
   }
 
-  private func yieldToUser() {
-    lastUserTouch = Date().timeIntervalSince1970
+  private func letGo() {
     releaseAll()
     onHand?(.hides, finger)
+  }
+
+  private func yieldToUser() {
+    lastUserTouch = Date().timeIntervalSince1970
+    letGo()
     onInterruption?()
   }
 
@@ -161,13 +170,13 @@ import UIKit
       guard let parts = command[key] as? Message else { return command.num(key).map { CGFloat($0) } }
       return parts.num("absolute").map { CGFloat($0) } ?? parts.num("relative").map { current + $0 }
     }
-    let from = pointer ?? CGPoint(x: video.width / 2, y: video.height / 2)
+    let from = pointer ?? screen.middle
     guard let x = axis("x", from: from.x), let y = axis("y", from: from.y) else { return nil }
     return CGPoint(x: x, y: y)
   }
 
   private func touchNow(_ phase: HID.Phase, _ p: CGPoint) {
-    HID.touch(phase, p.x / video.width, p.y / video.height)
+    HID.touch(phase, screen.place(p))
     fingerDown = phase == .up ? nil : p
     onHand?(phase == .down ? .presses : phase == .move ? .slides : .lifts, p)
   }
@@ -214,7 +223,7 @@ import UIKit
       play(0.1, HID.pressHome)
       pause = 0.2
     case "mission_control", "app_switcher":
-      play(0.63, HID.openAppSwitcher)
+      play(0.63) { [screen] in HID.openAppSwitcher(on: screen) }
       pause = 0.07
     default:
       let parts = name.count == 1 ? [name] : name.split(separator: "+").map(String.init), last = parts.last ?? ""

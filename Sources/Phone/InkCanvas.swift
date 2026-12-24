@@ -3,7 +3,13 @@ import UIKit
 /// Draws the assistant's ink, shapes and labels in arrival order.
 final class InkCanvas: UIView {
   private(set) var marks = [Mark]() { didSet { setNeedsDisplay() } }
-  private let screen: PhoneScreen
+  /// When it turns, the marks no longer lie on what they were drawn for.
+  var screen: PhoneScreen {
+    didSet {
+      clear()
+      (bounds, transform) = (screen.bounds, screen.rotation)
+    }
+  }
   private var drafts = [String: Mark]() { didSet { setNeedsDisplay() } }
   private var lasso: CGRect?, labelBackground = true
 
@@ -114,8 +120,8 @@ final class InkCanvas: UIView {
     var style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: min(40, max(10, size)), weight: .semibold), .foregroundColor: color]
     if !labelBackground { (style[.strokeColor], style[.strokeWidth]) = (color.contrasting, -3) }
     let text = NSAttributedString(string: value, attributes: style), pad = Mark.padding
-    // Stay on screen and clear of the status pill.
-    let area = bounds.inset(by: UIEdgeInsets(top: 92, left: 8, bottom: 24, right: 8))
+    // Stay on screen and clear of the status, which is at the side while the phone lies.
+    let (top, side) = screen.turns % 2 == 0 ? (92.0, 8.0) : (8, 60), area = bounds.inset(by: UIEdgeInsets(top: top, left: side, bottom: 24, right: side))
     let need = text.boundingRect(with: CGSize(width: area.width - 2 * pad.width, height: area.height), options: Mark.textOptions, context: nil).integral.size
     var box = CGRect(origin: anchor, size: need).insetBy(dx: -pad.width, dy: -pad.height)
     box.origin = CGPoint(x: max(area.minX, min(box.minX, area.maxX - box.width)), y: max(area.minY, min(box.minY, area.maxY - box.height)))

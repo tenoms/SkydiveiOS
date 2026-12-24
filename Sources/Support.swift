@@ -25,18 +25,28 @@ func systemClass<T>(_ name: String, in framework: String, as type: T.Type) -> T?
 
 func systemFunction<T>(_ name: String, in framework: String, as type: T.Type) -> T? { dlsym(load(framework), name).map { unsafeBitCast($0, to: type) } }
 
-/// The portrait screen in points, and the size of the video sent to the service. Commands use video pixels.
+/// The screen in points and the size of the video sent to the service, both turned the way the app in front is. Commands use video pixels.
 struct PhoneScreen {
-  let bounds: CGRect, video: CGSize
+  var turns = 0  // quarters clockwise, from how the panel is built in to how the app lies on it
+  private let panel: CGSize
 
-  init(bounds: CGRect = UIScreen.main.fixedCoordinateSpace.bounds) {
-    self.bounds = bounds
-    let scale = min(1, 960 / max(bounds.width, bounds.height)), fit = { (side: CGFloat) in max(16, (side * scale / 16).rounded(.down) * 16) }
-    video = CGSize(width: fit(bounds.width), height: fit(bounds.height))
+  init(bounds: CGRect = UIScreen.main.fixedCoordinateSpace.bounds) { panel = bounds.size }
+
+  var bounds: CGRect { CGRect(origin: .zero, size: turns % 2 == 0 ? panel : CGSize(width: panel.height, height: panel.width)) }
+  var video: CGSize {
+    let scale = min(1, 960 / max(panel.width, panel.height)), fit = { (side: CGFloat) in max(16, (side * scale / 16).rounded(.down) * 16) }
+    return CGSize(width: fit(bounds.width), height: fit(bounds.height))
   }
+  var middle: CGPoint { CGPoint(x: video.width / 2, y: video.height / 2) }
+  var rotation: CGAffineTransform { CGAffineTransform(rotationAngle: .pi / 2 * CGFloat(turns)) }
 
   /// Video pixels to points. Not clamped, so shapes may run off the edge without being distorted.
   func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * bounds.width / video.width, y: p.y * bounds.height / video.height) }
+
+  /// Video pixels to a place on the panel, from 0 to 1. This is what a touch takes, and it does not turn.
+  func place(_ p: CGPoint) -> CGPoint {
+    CGPoint(x: p.x / video.width - 0.5, y: p.y / video.height - 0.5).applying(rotation).applying(CGAffineTransform(translationX: 0.5, y: 0.5))
+  }
 }
 
 /// A JSON object.

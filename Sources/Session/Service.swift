@@ -56,11 +56,12 @@ import UIKit
   private static func context(_ screen: PhoneScreen, _ settings: Session) -> String {
     let w = Int(screen.video.width), h = Int(screen.video.height)
     var context = """
-      iOS iPhone portrait display (\(w)x\(h) video pixels, \(Int(screen.bounds.width))x\(Int(screen.bounds.height)) points). \
+      iOS iPhone display (\(w)x\(h) video pixels, \(Int(screen.bounds.width))x\(Int(screen.bounds.height)) points). \
+      While an app is in landscape the video is \(h)x\(w) instead; coordinates always refer to the latest frame, and turning clears all marks. \
       Mouse commands become finger touches: computer.click taps (count=2 double-taps, button=right long-presses); \
       computer.drag presses the finger down at the pointer, computer.move slides it and computer.release lifts it; computer.scroll swipes. \
       Use an explicit move before the first click, scroll or drag. computer.text pastes Unicode text into the focused field. \
-      To return to the Home screen, drag from the bottom edge (x=\(w / 2), y=\(h - 10)) up to y=\(Int(Double(h) * 0.45)). \
+      To return to the Home screen, drag from the middle of the bottom edge up to 45% of the height (in portrait from x=\(w / 2), y=\(h - 10) to y=\(Int(Double(h) * 0.45))). \
       Accessibility inspect is unavailable; rely on visual coordinates. \
       Annotate with ink: text1 for words, pen strokes for shapes. Close outlines by repeating the first point; a box needs only its four corners. \
       Use annotations.clear to remove all marks.

@@ -21,6 +21,7 @@ import UIKit
     annotations()
     actions()
     speeds()
+    turning()
     island()
     hearing()
     conversation()
@@ -66,7 +67,7 @@ import UIKit
   }
 
   static func actions() {
-    let phone = PhoneActions(video: screen.video, enabled: true)
+    let phone = PhoneActions(screen, enabled: true)
     func run(_ cmds: Message..., expecting outcome: PhoneActions.Outcome = .done) {
       cmds.forEach { precondition(phone.execute($0, captured: Date().timeIntervalSince1970) == outcome, "\($0)") }
     }
@@ -117,7 +118,7 @@ import UIKit
     let scroll: Message = ["type": "computer.scroll", "x": 192, "y": 600, "dy": 300], over: Message = ["type": "computer.move", "x": 96, "y": 424]
     /// Plays commands, with the user stepping in after a while. Returns when the finger did what, and what the last command was reported as.
     func play(_ commands: Message..., at speed: Speed, interruptedAfter seconds: Double? = nil) -> (hands: [(hand: PhoneActions.Hand, at: Double)], outcome: PhoneActions.Outcome?) {
-      let phone = PhoneActions(video: screen.video, enabled: true, speed: speed), start = Date()
+      let phone = PhoneActions(screen, enabled: true, speed: speed), start = Date()
       var hands = [(hand: PhoneActions.Hand, at: Double)](), outcome: PhoneActions.Outcome?
       phone.onHand = { hand, _ in if hand != .slides { hands.append((hand, Date().timeIntervalSince(start))) } }
       commands.forEach { _ = phone.execute($0, captured: start.timeIntervalSince1970) { outcome = $0 } }
@@ -149,6 +150,40 @@ import UIKit
     let stopped = play(click, at: .deliberate, interruptedAfter: 0.15)
     precondition(stopped.outcome == .stale && stopped.hands.last?.hand == .hides && recent().isEmpty)
     precondition(play(click, at: .deliberate, interruptedAfter: 0.55).outcome == .done && recent() == tap)
+  }
+
+  /// An app in landscape: the picture lies, the panel does not.
+  static func turning() {
+    precondition(screen.video == CGSize(width: 384, height: 848) && screen.place(CGPoint(x: 96, y: 212)) == CGPoint(x: 0.25, y: 0.25))
+    let overlay = Overlay(screen), phone = PhoneActions(screen, enabled: true), line = ink("line", ["0,0", "212,96"])
+    var hands = [PhoneActions.Hand]()
+    phone.onHand = { hand, _ in hands.append(hand) }
+    func run(_ command: Message) { precondition(phone.execute(command, captured: Date().timeIntervalSince1970) == .done) }
+    precondition(overlay.ink.apply(line, id: "a"))
+    run(["type": "computer.drag", "x": 96, "y": 212])
+    wait(0.1)
+
+    // Turning lifts the finger where it is, and drops what was drawn or still to come.
+    run(["type": "computer.click", "x": 0, "y": 0])
+    (phone.screen.turns, overlay.screen.turns) = (1, 1)
+    wait(0.2)
+    precondition(recent() == ["down 0.25,0.25", "up 0.25,0.25"] && hands.last == .hides && phone.pointer == nil && overlay.ink.marks.isEmpty)
+
+    // A quarter of the way in from the top left of the picture is somewhere else on the panel each time, for the finger as for the ink.
+    for (turns, x, y) in [(1, 0.75, 0.25), (2, 0.75, 0.75), (3, 0.25, 0.75), (0, 0.25, 0.25)] {
+      (phone.screen.turns, overlay.screen.turns) = (turns, turns)
+      let video = phone.screen.video, spot = CGPoint(x: video.width / 4, y: video.height / 4)
+      precondition(video == (turns % 2 == 0 ? screen.video : CGSize(width: 848, height: 384)))
+      run(["type": "computer.click", "x": spot.x, "y": spot.y])
+      wait(0.2)
+      precondition(recent() == ["down", "up"].map { "\($0) " + String(format: "%.2f,%.2f", x, y) })
+      precondition(overlay.ink.apply(ink("line", ["0,0", "\(spot.x),\(spot.y)"]), id: "b"))
+      let end = overlay.ink.convert(overlay.ink.marks[0].path.currentPoint, to: nil)
+      precondition(hypot(end.x - x * screen.bounds.width, end.y - y * screen.bounds.height) < 0.01, "\(turns): \(end)")
+    }
+    phone.stop()
+    overlay.hide()
+    _ = recent()
   }
 
   /// A call that runs on its own, with the app coming and going. Both ends are in this process, joined by the real line.

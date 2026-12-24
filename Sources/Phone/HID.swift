@@ -9,14 +9,14 @@ enum HID {
   private static let ourselves: UInt64 = 0x8000_0008_1731_9371  // the sender iOS 16.3.1 is known to accept
   private static var lastSent: UInt64 = 0, watcher: IOHIDEventSystemClient?, onUserTouch: (() -> Void)?
 
-  /// One finger, in 0...1 display coordinates.
-  static func touch(_ phase: Phase, _ x: Double, _ y: Double) {
+  /// One finger, at a place on the panel.
+  static func touch(_ phase: Phase, _ place: CGPoint) {
     let time = mach_absolute_time(), down: boolean_t = phase == .up ? 0 : 1, moving = phase == .move
     // What changed: 1 range, 2 touch, 4 position, 32 identity, 64 attribute.
     let hand = IOHIDEventCreateDigitizerEvent(nil, time, 3, 0, 0, moving ? 4 | 64 : 2 | 32, 0, 0, 0, 0, 0, 0, 0, down, 0)
     IOHIDEventSetIntegerValue(hand, 4, 1)  // built in
     IOHIDEventSetIntegerValue(hand, 11 << 16 | 25, 1)  // part of the display
-    let finger = IOHIDEventCreateDigitizerFingerEvent(nil, time, 0, 2, moving ? 4 : 1 | 2, max(0, min(1, x)), max(0, min(1, y)), 0, 0, 0, down, down, 0)
+    let finger = IOHIDEventCreateDigitizerFingerEvent(nil, time, 0, 2, moving ? 4 : 1 | 2, max(0, min(1, place.x)), max(0, min(1, place.y)), 0, 0, 0, down, down, 0)
     for radius: UInt32 in [20, 21] { IOHIDEventSetFloatValue(finger, 11 << 16 | radius, 5 * Double(down)) }
     IOHIDEventAppendEvent(hand, finger, 0)
     send(hand)
@@ -40,10 +40,11 @@ enum HID {
   }
 
   /// Swipes up from the bottom edge and rests there.
-  static func openAppSwitcher() {
-    touch(.down, 0.5, 0.99)
-    for i in 1...16 { after(0.018 * Double(i)) { touch(.move, 0.5, 0.99 - 0.0225 * Double(i)) } }
-    after(0.62) { touch(.up, 0.5, 0.63) }
+  static func openAppSwitcher(on screen: PhoneScreen) {
+    let place = { (height: Double) in screen.place(CGPoint(x: screen.middle.x, y: screen.video.height * height)) }
+    touch(.down, place(0.99))
+    for i in 1...16 { after(0.018 * Double(i)) { touch(.move, place(0.99 - 0.0225 * Double(i))) } }
+    after(0.62) { touch(.up, place(0.63)) }
   }
 
   /// Calls back whenever a real finger lands on the screen, until given nil.

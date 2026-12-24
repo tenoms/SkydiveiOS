@@ -7,10 +7,10 @@ enum HID {
   enum Phase { case down, move, up }
   static let isAvailable = true
   static var onUserTouch: (() -> Void)?
-  static func touch(_ phase: Phase, _ x: Double, _ y: Double) { events.append("\(phase) " + String(format: "%.2f,%.2f", x, y)) }
+  static func touch(_ phase: Phase, _ place: CGPoint) { events.append("\(phase) " + String(format: "%.2f,%.2f", place.x, place.y)) }
   static func key(_ usage: UInt32, down: Bool) { events.append(String(format: "key%@%02X", down ? "+" : "-", usage)) }
   static func pressHome() { events.append("home") }
-  static func openAppSwitcher() { events.append("switcher") }
+  static func openAppSwitcher(on screen: PhoneScreen) { events.append("switcher") }
   static func watchUser(_ callback: (() -> Void)?) { onUserTouch = callback }
 }
 
@@ -27,6 +27,7 @@ final class Peer {
   final class Clock {
     var count = 1, needsRestart = false
     func remembers(_ captured: UInt64) -> Bool { captured > 1 }  // 1 stands for a forgotten frame
+    func forget() {}
   }
   final class Voice {
     func push(_ data: Data) {}

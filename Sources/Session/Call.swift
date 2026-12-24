@@ -4,7 +4,14 @@ import UIKit
 @MainActor final class Call {
   let overlay: Overlay?
   private unowned let session: Session
-  private let screen = PhoneScreen(), peer: Peer, capture: ScreenCapture, actions: PhoneActions, microphone = Microphone()
+  private let peer: Peer, capture: ScreenCapture, actions: PhoneActions, microphone = Microphone()
+  private var screen = PhoneScreen() {
+    didSet {
+      actions.screen = screen
+      overlay?.screen = screen
+      session.log("画面转为 \(Int(screen.video.width))x\(Int(screen.video.height))")
+    }
+  }
   private var work: Task<Void, Never>?, note: Timer?, watch: Timer?
   private var accepted = false, checking = false, revision = 0  // checking: the service is looking into what we are doing
   private var drafts = [String: Message](), taskID: Int?, task = "", health = Peer.Health(), strangers = Set<String>()
@@ -12,9 +19,9 @@ import UIKit
   init(_ session: Session, _ account: Account) throws {
     self.session = session
     peer = try Peer()
-    capture = ScreenCapture(size: screen.video)
+    capture = ScreenCapture(screen)
     overlay = session.showOverlay ? Overlay(screen) : nil
-    actions = PhoneActions(video: screen.video, enabled: session.controlEnabled, speed: session.fingerSpeed)
+    actions = PhoneActions(screen, enabled: session.controlEnabled, speed: session.fingerSpeed)
     session.log("启动语音会话 \(Int(screen.video.width))x\(Int(screen.video.height)) control=\(session.controlEnabled)")
     show("正在连接…", .systemYellow)
 
@@ -26,6 +33,10 @@ import UIKit
       guard self.session.dive?.entries.last?.kind != .takeover else { return }
       self.session.note(.init(kind: .takeover, text: "你接手了操作"))
       self.session.pulse(.tick)
+    }
+    capture.onTurn = { [weak self, peer] screen in
+      peer.clock.forget()  // a command for an earlier picture would miss
+      DispatchQueue.main.async { self?.screen = screen }
     }
     peer.onEvent = { [weak self] event in
       switch event {

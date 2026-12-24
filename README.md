@@ -58,6 +58,12 @@
 - 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
 
+## 2.4 的改动
+
+- **画面跟着横过来**：前台 App 横屏时，传给助手的画面自动转正，由 384×848 变为 848×384，转回竖屏时恢复。记录里的截图也按当时的方向显示。Skydive 自己的界面仍是竖屏。
+- **触摸和标注一起转**：`PhoneScreen` 记着画面转了几个直角，视频坐标由它换算成面板上的位置。标注在横屏里也是正的；转动时旧标注清除、按着的手指松开，针对旧画面的指令如实报告为“已跳过”。
+- **方向从哪里来**：抓每一帧时向 SpringBoard 询问前台 App 的方向（`FBSOrientationObserver`，不需要额外权限，一次不到 0.1 毫秒），做法来自 [TrollVNC](https://github.com/owngoal-dev/TrollVNC)。
+
 ## 2.3 的改动
 
 - **编辑账号**：「设置 → 账号」里点账号右边的铅笔，直接修改 `access_token` 或 `account_id`，保存后生效，账号的位置和当前选择不变。输入框下方会写明这份登录是谁的、有效期到什么时候。

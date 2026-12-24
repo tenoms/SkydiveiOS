@@ -90,10 +90,10 @@ private struct DiagnosticsView: View {
   var body: some View {
     PageForm(title: "诊断") {
       Section("试一试") {
-        Button("截取屏幕") { screen = ScreenCapture(size: CGSize(width: 384, height: 832)).frame().flatMap { UIImage(frame: $0) } }
+        Button("截取屏幕") { screen = ScreenCapture(PhoneScreen()).frame().flatMap { UIImage(frame: $0) } }
         if let screen { Image(uiImage: screen).resizable().scaledToFit().frame(maxHeight: 280) }
         Button("回到桌面", action: HID.pressHome)
-        Button("打开多任务", action: HID.openAppSwitcher)
+        Button("打开多任务") { HID.openAppSwitcher(on: PhoneScreen()) }
       }
       Section("运行日志") {
         ForEach(Array(session.logs.enumerated()), id: \.offset) { Text($1).font(.caption.monospaced()).textSelection(.enabled) }

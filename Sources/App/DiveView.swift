@@ -108,24 +108,25 @@ struct Shot: View {
   @State private var picture: UIImage?
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: width * 0.12, style: .continuous), screen = UIScreen.main.bounds.size
+    let size = picture?.size ?? UIScreen.main.bounds.size, shape = RoundedRectangle(cornerRadius: width * 0.12 * min(1, size.height / size.width), style: .continuous)
     ZStack {
       shape.fill(Color.words.opacity(0.08))
       if let picture { Image(uiImage: picture).resizable() }
       if let touch {
         GeometryReader { area in
-          let size = max(10, area.size.width * 0.075)  // the pressed `Fingertip`, true to scale unless that gets too small to see
+          let size = max(10, min(area.size.width, area.size.height) * 0.075)  // the pressed `Fingertip`, true to scale unless that gets too small to see
           Circle().fill(Color.azure.opacity(0.7)).overlay(Circle().strokeBorder(.white, lineWidth: max(1, size / 14))).frame(width: size, height: size)
             .shadow(color: .black.opacity(0.4), radius: size / 10)
             .position(x: touch.x * area.size.width, y: touch.y * area.size.height)
         }
       }
     }
-    .aspectRatio(screen.width / screen.height, contentMode: .fit)
+    .aspectRatio(size.width / size.height, contentMode: .fit)
     .clipShape(shape).overlay(shape.strokeBorder(Color.words.opacity(0.2), lineWidth: 0.5)).frame(maxWidth: width)
     .task(id: url) {
-      let size = CGSize(width: width * 3, height: width * 3 * screen.height / screen.width)
-      picture = await Task.detached { UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: size) }.value
+      picture = await Task.detached {
+        UIImage(contentsOfFile: url.path).flatMap { $0.preparingThumbnail(of: CGSize(width: width * 3, height: width * 3 * $0.size.height / $0.size.width)) }
+      }.value
     }
   }
 }

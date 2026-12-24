@@ -99,8 +99,9 @@ import SwiftUI
 /// Stands in for the display: a picture of the app itself.
 final class ScreenCapture {
   let count = 0
+  var onTurn: (PhoneScreen) -> Void = { _ in }
   private let size: CGSize
-  init(size: CGSize) { self.size = size }
+  init(_ screen: PhoneScreen) { size = screen.video }
   func start(fps: Int, _ send: @escaping (CVPixelBuffer) -> Void) {}
   func stop() {}
   func frame() -> CVPixelBuffer? { latest }

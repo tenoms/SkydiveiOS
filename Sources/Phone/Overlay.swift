@@ -4,7 +4,8 @@ import UIKit
 @MainActor final class Overlay {
   let ink: InkCanvas
   let status: Beacon
-  private let screen: PhoneScreen, window: SystemWindow, finger: Fingertip
+  var screen: PhoneScreen { didSet { ink.screen = screen } }
+  private let window: SystemWindow, finger: Fingertip
   private static let level = 10_000_001.0  // right below the system's island, which is at 10,000,002
   private static let host = systemClass("SBSAccessibilityWindowHostingController", in: "SpringBoardServices", as: WindowHost.Type.self)?.init()
   private var context: UInt32 { window.value(forKey: "_contextId") as? UInt32 ?? 0 }
@@ -24,7 +25,7 @@ import UIKit
 
   /// Shows what the finger does at this place, in video pixels. A ring spreads from every touch.
   func follow(_ hand: PhoneActions.Hand, at place: CGPoint) {
-    let place = screen.point(place)
+    let place = ink.convert(screen.point(place), to: window)
     finger.follow(hand, to: place)
     guard hand == .presses else { return }
     let ring = CAShapeLayer(), grow = CABasicAnimation(keyPath: "transform.scale"), fade = CABasicAnimation(keyPath: "opacity"), both = CAAnimationGroup()

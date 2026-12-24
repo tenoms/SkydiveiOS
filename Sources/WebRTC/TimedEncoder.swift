@@ -9,6 +9,7 @@ final class FrameClock {
 
   var count: Int { lock.withLock { total } }
   func remembers(_ captured: UInt64) -> Bool { lock.withLock { recent.contains(captured) } }
+  func forget() { lock.withLock { recent = [] } }
 
   func stamp(_ frame: Data) -> Data {
     let elapsed = (DispatchTime.now().uptimeNanoseconds - start) / 1000
