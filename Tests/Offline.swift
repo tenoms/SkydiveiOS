@@ -531,6 +531,11 @@ import UIKit
     receive(#"{"type":"session.created"}"#)
     precondition(session.ready && session.status == "正在聆听" && Pulse.felt == [.thump])
 
+    // Nobody has asked for anything yet, so it has nothing to say.
+    let greeting = #""command":{"type":"computer.ink","tool":"text1","points":["24,220"],"text":"请问需要我帮你做什么？"}"#
+    receive(#"{"type":"computer.commands","updates":[{"op":"begin","command_id":"g","command_type":"computer.ink","preview":{"tool":"text1","points":["24,220"],"text":"请问"}},{"op":"ready","command_id":"g","input_video_capture_ntp_ms":2,\#(greeting)}]}"#)
+    precondition(results() == ["succeeded"] && session.call?.overlay?.ink.marks.isEmpty == true && SiriSentence.text != "请问需要我帮你做什么？" && session.dive?.entries.isEmpty == true)
+
     // The user sees that they are heard, and that an answer is on its way, until there is one.
     func speak(_ peak: Double, _ pieces: Int) {
       for _ in 0..<pieces { Microphone.send?(Microphone.sound(peak)) }
@@ -569,6 +574,57 @@ import UIKit
     let seen = recent().filter { !$0.contains("command.results") }
     precondition(seen.first == "open com.apple.Preferences" && seen.dropFirst().first == "key+E3", "\(seen)")
 
+    // With nothing left to do it hangs up, since every second on the line counts. It thinks aloud all the time, which is no reason to stay.
+    func quiet(_ seconds: Double) {
+      for _ in 0..<Int(seconds * 10) {
+        Microphone.send?(Microphone.sound())
+        wait(0.1)
+      }
+    }
+    let line = Peer.current, thought = #"{"type":"memory.update","update":{"update_id":"t","base_revision":2,"upsert_tasks":[]}}"#
+    quiet(4)
+    receive(thought)
+    precondition(Peer.current === line && session.since != nil)
+    quiet(4)
+    precondition(Peer.current !== line && recent().contains { $0.contains("session.close") } && session.active && session.since == nil && (8...13).contains(session.spent), "\(session.spent)")
+    precondition(session.status == "待命中，说话就接通" && Peer.current?.voice.isHeld == false)
+
+    // A cough does not bring it back, a word does, and nothing of it is lost. It is told what happened before.
+    speak(0.03, 2)
+    speak(0.0006, 8)
+    precondition(Peer.current?.voice.isHeld == false)
+    speak(0.03, 6)
+    precondition(Peer.current?.voice.isHeld == true && Peer.current?.voice.isOpen == false && session.status == "听到你在说话", "\(String(describing: Peer.current?.voice.isHeld)) \(session.status) \(session.ear.state) \(session.logs.prefix(4))")
+    receive(#"{"type":"session.created"}"#)
+    speak(0.0006, 8)
+    precondition(Peer.current?.voice.isOpen == true && session.since != nil && Pulse.felt == [.thump, .thump])
+    precondition(session.dive?.minutes.hasPrefix("- User asked: 打开设置\n- Outcome: 已打开设置") == true, session.dive?.minutes ?? "")
+
+    // While it is busy it stays, for as long as it takes, but not to wait for an answer.
+    receive(#"{"type":"memory.update","update":{"update_id":"w","base_revision":0,"upsert_tasks":[{"id":1,"title":"设闹钟","request":"设个闹钟","state":"active"}]}}"#)
+    let busy = Peer.current
+    quiet(8)
+    precondition(Peer.current === busy && session.status == "设闹钟")
+    receive(#"{"type":"computer.commands","updates":["# + command(#"{"type":"computer.hotkey","name":"wait_for_user"}"#) + "]}")
+    precondition(results() == ["succeeded"])
+    quiet(8)
+    precondition(Peer.current !== busy && session.dive?.entries.suffix(2).map(\.text) == ["设个闹钟", "设闹钟"])
+    speak(0.03, 6)
+    receive(#"{"type":"session.created"}"#)
+
+    // The user decides how long it stays, within limits.
+    session.patience = 1
+    defer { UserDefaults.standard.removeObject(forKey: "patience") }
+    speak(0.0006, 8)
+    receive(#"{"type":"memory.update","update":{"update_id":"x","base_revision":0,"upsert_tasks":[{"id":1,"title":"好了","request":"好","state":"done"}]}}"#)
+    let brief = Peer.current
+    quiet(2)
+    precondition(Peer.current === brief)
+    quiet(2.5)
+    precondition(Peer.current !== brief)
+    speak(0.03, 6)
+    receive(#"{"type":"session.created"}"#)
+
     // The assistant asks, and stops when it is refused.
     receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"c","input_video_capture_ntp_ms":2,"command":{"type":"computer.confirm","at":{"x":{"absolute":96},"y":{"absolute":424}},"ms":1500,"action":"删除"}}]}"#)
     precondition(session.question?.text == "要让助手“删除”吗？" && Pulse.felt == [.thump, .thump, .alarm])  // listening, done, asking
@@ -578,7 +634,7 @@ import UIKit
 
     // All of it can be read back afterwards, until it is deleted.
     let dive = session.dives[0]
-    precondition(dive.entries.map(\.kind) == [.request, .result, .step, .step, .step, .reply, .decision], "\(dive.entries)")
+    precondition(dive.entries.map(\.kind) == [.request, .result, .step, .step, .step, .request, .stage, .request, .reply, .decision], "\(dive.entries)")
     precondition(dive.entries.filter { $0.kind == .step }.map(\.text) == ["画标注", "打开设置", "输入“设置”"])
     precondition(dive.title == "打开设置" && dive.outcome == "已打开设置" && Dive.all().first == dive)
     session.delete(dive)

@@ -36,6 +36,15 @@ struct SettingsView: View {
           Text((showsSpeed ? "操作速度是助手的手指移到目标有多快：“从容”让你看清它要点哪里，来得及接手；“快速”直接点下去。滑动本身的快慢不变。" : "") + "下次开始时生效。")
         }
         Section {
+          VStack(spacing: 10) {
+            LabeledContent("没事时自动挂断", value: "\(Int(session.patience)) 秒后").monospacedDigit()
+            Slider(value: $session.patience, in: Session.patiences, step: 1) { Text("没事时自动挂断") } minimumValueLabel: { bound(Session.patiences.lowerBound) } maximumValueLabel: { bound(Session.patiences.upperBound) }
+              .tint(.azure)
+          }
+        } footer: {
+          Text("额度和 Codex 共用，按接通的时间扣，待命时不扣。事情做完后这么久没有下文就挂断，你一说话又会接通，约需 2 秒。短一些更省，长一些接着说时不用等。下次开始时生效。")
+        }
+        Section {
           Toggle("划掉后继续通话", isOn: $session.outlivesApp)
         } footer: {
           Text("通话在独立的进程里运行，在多任务里划掉 Skydive 也不会断。要结束，就重新打开 Skydive 点停止，或者让助手挂断。下次开始时生效。")
@@ -75,6 +84,8 @@ struct SettingsView: View {
     .tint(.words)
     .onAppear { if start != .overview { path = [start] } }
   }
+
+  private func bound(_ seconds: Double) -> some View { Text("\(Int(seconds))").font(.footnote).foregroundColor(.secondary) }
 
   /// The options are toggles to iOS 16. In the switch style of the form each would fall apart into a label and a switch, and none could be chosen.
   private func picker<Value: Hashable>(_ title: String, _ selection: Binding<Value>, _ options: [(Value, String)]) -> some View {

@@ -25,6 +25,12 @@ struct Dive: Codable, Identifiable, Hashable {
   /// The entries in order, with steps that follow each other taken together.
   var scenes: [[Entry]] { entries.split(keeping: { $0.kind == .step && $1.kind == .step }) }
 
+  /// The conversation so far, for an assistant that has to be told: it remembers nothing of an earlier call.
+  var minutes: String {
+    let voices: [Entry.Kind: String] = [.request: "User asked", .decision: "User decided", .reply: "You said", .result: "Outcome"]
+    return entries.compactMap { entry in voices[entry.kind].map { "- \($0): \(entry.text.prefix(500))\n" } }.suffix(30).joined()
+  }
+
   /// Adds an entry, or replaces the one with the same id.
   mutating func note(_ entry: Entry) {
     if let i = entries.firstIndex(where: { $0.id == entry.id }) { entries[i] = entry } else { entries.append(entry) }

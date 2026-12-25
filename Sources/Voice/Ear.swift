@@ -16,6 +16,9 @@ import Foundation
   private var isSpeech = false, streak = 0, spoken = 0  // slices with a voice in a row, or without one if negative; and since it began
   private var lastSound = Date(), lastWords = Date()
 
+  /// Whether the user says something. Anything shorter than 0.3 s was a cough.
+  var isSpoken: Bool { state == .hearing && spoken > 15 }
+
   func open(at now: Date = Date()) {
     (lastSound, isSpeech, streak) = (now, false, 0)
     turn(.listening)
@@ -48,7 +51,7 @@ import Foundation
     case _ where isSpeech: turn(.hearing)
     case .hearing:
       lastWords = now
-      turn(spoken > 15 ? .waiting : .listening)  // anything shorter than 0.3 s was a cough
+      turn(isSpoken ? .waiting : .listening)
     case .reading, .deaf: turn(.listening)
     default: break
     }

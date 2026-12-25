@@ -10,7 +10,7 @@ import UIKit
       "state_snapshot": ["version": 1, "revision": 0, "next_task_id": 1, "tasks": [Any](), "files": [Any]()] as Message,
       "computer": [
         "platform": "macos", "reasoning_effort": settings.reasoningEffort, "inspect": false,
-        "keyboard": ["keys": [String](), "symbolic_hotkeys": settings.controlEnabled ? hotkeys : []],
+        "keyboard": ["keys": [String](), "symbolic_hotkeys": ["wait_for_user"] + (settings.controlEnabled ? hotkeys : [])],
         "command_extensions": ["confirm", "hangup"], "previews": ["label_text"],
         "drawing": ["supported": ["canvas", "canvas.list", "ink", "annotations.clear"]],
         "timing": ["client_action_freshness": true, "client_monotonic": true, "sleep_mode": "relative"] as Message,
@@ -40,7 +40,10 @@ import UIKit
       This is not a Mac but an iPhone. The picture shows its whole display (\(w)x\(h) pixels; \(h)x\(w) while an app is in landscape, and turning clears all marks). \
       There is no mouse, menu bar, Dock, window, right click or hover, only fingers. Accessibility inspect is unavailable; rely on the picture. \
       Annotate with ink: text1 for words, pen strokes for shapes. Close outlines by repeating the first point; a box needs only its four corners. \
-      Use annotations.clear to remove all marks.
+      Use annotations.clear to remove all marks. \
+      The user speaks first. Until you have heard them, do nothing and write nothing: no greeting, no question, no offer of help. \
+      Every second on the line costs the user. So whenever you have asked them something or cannot go on without them, press the hotkey wait_for_user right after: \
+      the phone hangs up and calls you again as soon as they speak. Never press it while you are watching or waiting for something on the screen.
       """
     if settings.controlEnabled {
       context += """
@@ -69,6 +72,9 @@ import UIKit
       context += " Every text1 label is also read aloud. Answer questions and report results in one short, natural spoken sentence, in the user's language, as a single label. Do not label routine steps."
     }
     context += " Before acting, set a concise Chinese task title describing the current goal."
+    if let before = settings.dive?.minutes, !before.isEmpty {
+      context += "\nYou had hung up, and the user has begun to speak again. Do not repeat yourself. What was said and done before in this conversation, the latest last:\n\(before)"
+    }
     let preferences = settings.instructions.trimmed
     if preferences.isEmpty { return context }
     context += "\nUser preferences:\n"

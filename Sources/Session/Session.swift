@@ -9,6 +9,7 @@ import SwiftUI
     var status = "待机", active = false, ready = false, muted = false, failure: String?, rttMs: Double?, logs = [String]()
     var question: Question?  // the assistant asks before it goes on
     var dive: Dive?  // the one in progress
+    var spent = 0.0, since: Date?  // seconds on the line, which is what counts against the allowance: so far, and since the last call began
   }
   /// What the user can do about a call.
   enum Wish: String, Codable { case stop, mute, unmute, speak, hush, wipe, allow, refuse, watch, leave }
@@ -35,6 +36,9 @@ import SwiftUI
   @AppStorage("vibrates") var vibrates = true
   @AppStorage("videoFPS") var videoFPS = 4
   @AppStorage("reasoningEffort") var reasoningEffort = "medium"
+  /// Seconds without anything to do until the assistant hangs up. Calling again takes some two seconds, so that hanging up any sooner would save nothing.
+  @AppStorage("patience") var patience = 6.0
+  static let patiences = 3.0...60
   @AppStorage("instructions") var instructions = ""
   @AppStorage("persistHistory") var keepsDives = true
   @AppStorage("keepsPictures") var keepsPictures = true
@@ -49,7 +53,7 @@ import SwiftUI
     guard !now.active else { return }
     guard let account else { return now.failure = "请先导入账号。" }
     guard !account.isExpired else { return now.failure = "\(account.name) 的登录已过期，请更新。" }
-    (now.active, now.failure, now.dive, now.rttMs) = (true, nil, Dive(), nil)
+    (now.active, now.failure, now.dive, now.rttMs, now.spent, now.since) = (true, nil, Dive(), nil, 0, nil)
     guard outlivesApp || isAway, !Outpost.isHere else {  // an app that nobody has opened does not last
       do { call = try Call(self, account) } catch { return stop(error: error.localizedDescription) }
       OnAir.isOn = true
@@ -161,7 +165,7 @@ import SwiftUI
       pulse(.alarm)
       log("错误：\(error)")
       if wasReady { say(error) }  // the user may well be looking at another app
-    } else if wasActive { log("会话已结束") }
+    } else if wasActive { log("会话已结束，通话共 \(Int(now.spent)) 秒") }
     OnAir.isOn = false
     refreshQuotas()  // it may well be what went wrong
     if keepsDives, let dive = now.dive, dive.isWorthKeeping { dives.insert(dive, at: 0) }
@@ -187,6 +191,11 @@ import SwiftUI
     appLog.notice("\(text, privacy: .public)")
     let time = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withTime, .withColonSeparatorInTime])
     now.logs = ["[\(time)] \(text)"] + now.logs.prefix(59)
+  }
+
+  func meter(isRunning: Bool) {
+    if let since = now.since { now.spent -= since.timeIntervalSinceNow }
+    now.since = isRunning ? Date() : nil
   }
 
   func pulse(_ pulse: Pulse) { if vibrates { pulse.play() } }

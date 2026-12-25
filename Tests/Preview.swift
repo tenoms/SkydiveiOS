@@ -18,6 +18,7 @@ import SwiftUI
     window = UIWindow(frame: UIScreen.main.bounds)
     window?.rootViewController = HomeController()
     window?.makeKeyAndVisible()
+    if UserDefaults.standard.bool(forKey: "idle") { after(1, Session.shared.start) }
     return true
   }
 
@@ -55,9 +56,11 @@ import SwiftUI
     while Peer.current == nil { await wait(0.2) }
     await wait(1.5)
     await say(["type": "session.created"])
-    await wait(3)
+    let isIdle = UserDefaults.standard.bool(forKey: "idle")  // long enough for it to hang up
+    await wait(isIdle ? 14 : 3)
     isTalking = true
     await wait(4)
+    if isIdle { await say(["type": "session.created"]) }
     isTalking = false
     await wait(UserDefaults.standard.bool(forKey: "ignored") ? 14 : 3)
     await task(1, "打开设置，看看电池还剩多少，健康度怎么样", "")

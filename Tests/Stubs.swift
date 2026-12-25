@@ -37,23 +37,27 @@ enum Pulse {
   func play() { Self.felt.append(self) }
 }
 
+final class FrameClock {
+  var count = 1, needsRestart = false
+  func remembers(_ captured: UInt64) -> Bool { captured > 1 }  // 1 stands for a forgotten frame
+  func forget() {}
+}
+
 /// A service that never answers our offer, but whose messages the test makes up.
 final class Peer {
   enum Event { case opened, closed, message(String) }
-  final class Clock {
-    var count = 1, needsRestart = false
-    func remembers(_ captured: UInt64) -> Bool { captured > 1 }  // 1 stands for a forgotten frame
-    func forget() {}
-  }
   final class Voice {
+    var isHeld = false, isOpen = false
     func push(_ data: Data) {}
     func clear() {}
+    func hold() { isHeld = true }
+    func open() { isOpen = true }
   }
   static weak var current: Peer?
-  let clock = Clock(), voice = Voice(), isLost = false
+  let voice = Voice(), isLost = false
   var onEvent: (Event) -> Void = { _ in }
 
-  init() throws { Self.current = self }
+  init(_ clock: FrameClock) throws { Self.current = self }
   func offer() async throws -> String { try await Task.sleep(nanoseconds: 3_600_000_000_000); return "" }
   func accept(_ answer: String) async throws {}
   func show(_ frame: CVPixelBuffer) {}

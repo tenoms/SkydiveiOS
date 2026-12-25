@@ -25,7 +25,7 @@ struct LiveView: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(session.status).font(.system(size: quiet ? 36 : 24, weight: .bold)).lineLimit(2).id(session.status).transition(.asymmetric(insertion: .opacity, removal: .identity))
       HStack(spacing: 14) {
-        if let dive = session.dive { Text(dive.start, style: .timer) }
+        if let since = session.since { Text("通话 ") + Text(since - session.spent, style: .timer) } else if session.ready { Text("待命，不耗额度") }
         if let delay = session.rttMs { Text("延迟 \(Int(delay)) 毫秒") }
         if !session.controlEnabled { Text("只看不动手") }
       }

@@ -1,10 +1,14 @@
 import UIKit
 
-/// One connection to the assistant, from the offer until either side hangs up.
+/// The user's time with the assistant, until either side hangs up. Every second on the line counts against the allowance, whatever is said or shown. So the line is
+/// only open while the assistant is needed. In between it dozes: the phone listens by itself, and calls again as soon as somebody speaks.
 @MainActor final class Call {
   let overlay: Overlay?
   private unowned let session: Session
-  private let peer: Peer, capture: ScreenCapture, actions: PhoneActions, microphone = Microphone()
+  private let account: Account, clock = FrameClock(), capture: ScreenCapture, actions: PhoneActions, microphone = Microphone()
+  private var peer: Peer, calls = 0, isDozing = false, needed = Date()  // when the assistant was last of use
+  private var isUsersTurn = false, isAddressed = false  // the assistant cannot go on without them, and has been asked for something at all
+  private var isBusy: Bool { !task.isEmpty && !isUsersTurn }
   private var screen = PhoneScreen() {
     didSet {
       actions.screen = screen
@@ -18,8 +22,8 @@ import UIKit
   private var drafts = [String: Message](), taskID: Int?, task = "", health = Peer.Health(), strangers = Set<String>()
 
   init(_ session: Session, _ account: Account) throws {
-    self.session = session
-    peer = try Peer()
+    (self.session, self.account) = (session, account)
+    peer = try Peer(clock)
     capture = ScreenCapture(screen)
     overlay = session.showOverlay ? Overlay(screen) : nil
     actions = PhoneActions(screen, enabled: session.controlEnabled, speed: session.fingerSpeed)
@@ -36,10 +40,17 @@ import UIKit
       self.session.note(.init(kind: .takeover, text: "你接手了操作"))
       self.session.pulse(.tick)
     }
-    capture.onTurn = { [weak self, peer] screen in
-      peer.clock.forget()  // a command for an earlier picture would miss
+    capture.onTurn = { [weak self, clock] screen in
+      clock.forget()  // a command for an earlier picture would miss
       DispatchQueue.main.async { self?.screen = screen }
     }
+    session.ear.onChange = { [weak self] in self?.heed() }
+    dial()
+  }
+
+  private func dial() {
+    (revision, calls) = (0, calls + 1)
+    session.meter(isRunning: true)
     peer.onEvent = { [weak self] event in
       switch event {
       case .opened: self?.show("数据通道已开", .systemYellow)
@@ -47,29 +58,53 @@ import UIKit
       case .message(let text): self?.receive(Message(json: Data(text.utf8)) ?? [:])
       }
     }
-    session.ear.onChange = { [weak self] in self?.heed() }
     work = Task { [weak self] in
-      do { try await self?.connect(account) } catch { if !Task.isCancelled { self?.session.stop(error: error.localizedDescription) } }
+      do { try await self?.connect() } catch { if !Task.isCancelled { self?.session.stop(error: error.localizedDescription) } }
     }
   }
 
   func close() {
-    if accepted { send("session.close") }
-    work?.cancel()
+    leaveLine()
     note?.invalidate()
     watch?.invalidate()
     session.ear.onChange = {}
     session.ear.close()
     microphone.stop()
-    capture.stop()
     actions.stop()
-    peer.close()
     overlay?.hide()
   }
 
-  private func connect(_ account: Account) async throws {
+  private func leaveLine() {
+    if accepted { send("session.close") }
+    (accepted, session.rttMs) = (false, nil)
+    session.meter(isRunning: false)
+    work?.cancel()
+    capture.stop()
+    peer.close()
+  }
+
+  private func doze() {
+    guard let next = try? Peer(clock) else { return }
+    leaveLine()
+    (peer, isDozing, isUsersTurn, taskID, task) = (next, true, false, nil, "")  // the next one already keeps the last second of what is said
+    session.log("待命，已挂断")
+    rest()
+  }
+
+  private func wake() {
+    isDozing = false
+    session.log("听到说话，重新接通")
+    peer.voice.hold()
+    dial()
+  }
+
+  private func connect() async throws {
     guard await Microphone.isAllowed() else { throw issue("麦克风未授权，请在设置中允许 Skydive 访问麦克风。") }
-    after(25) { [weak self] in if let self, !self.accepted, self.session.call === self { self.session.stop(error: "OpenAI 没有回应，请再试一次。") } }
+    if !session.ready {
+      peer.voice.hold()  // nobody has to wait for the line before they speak
+      Task { setMuted(false) }
+    }
+    after(25) { [weak self, peer] in if let self, !self.accepted, self.peer === peer, self.session.call === self { self.session.stop(error: "OpenAI 没有回应，请再试一次。") } }
     guard let offer = try? await peer.offer() else { throw issue("无法生成 WebRTC offer。") }
     try Task.checkCancellation()
     show("建立会话…", .systemYellow)
@@ -82,11 +117,11 @@ import UIKit
     var last = (sent: 0, encoded: 0), stalled = 0
     for tick in 1... {
       try await Task.sleep(nanoseconds: 3_000_000_000)
-      let now = (sent: capture.count, encoded: peer.clock.count)
+      let now = (sent: capture.count, encoded: clock.count)
       if peer.isLost { throw issue("实时连接已断开。") }
       if tick == 9, now.sent == 0 { throw issue("未采集到屏幕画面。") }
       if now.encoded > last.encoded { stalled = 0 } else if now.sent > last.sent + 2 { stalled += 1 }
-      if stalled == 2 { (peer.clock.needsRestart, stalled) = (true, 0) }
+      if stalled == 2 { (clock.needsRestart, stalled) = (true, 0) }
       last = now
       health = await peer.health()
       if let delay = health.delay { session.rttMs = delay }
@@ -114,8 +149,8 @@ import UIKit
   private func rest() {
     guard session.ready else { return }
     // Somebody who speaks wants to know that they are heard, even while something else is going on.
-    let ear = session.ear.state, isBusy = !task.isEmpty && ear != .hearing && ear != .deaf
-    show(isBusy ? task : ear.text, ear.needsAttention ? .systemOrange : ear == .hearing ? .white : ear == .closed ? .systemGray : .systemCyan,
+    let ear = session.ear.state, isBusy = isBusy && ear != .hearing && ear != .deaf
+    show(isBusy ? task : isDozing && ear == .listening ? "待命中，说话就接通" : ear.text, ear.needsAttention ? .systemOrange : ear == .hearing ? .white : ear == .closed || isDozing ? .systemGray : .systemCyan,
          isWorking: isBusy || ear == .waiting, isQuiet: !isBusy && !ear.needsAttention)
   }
 
@@ -137,8 +172,11 @@ import UIKit
   }
 
   private func attend() {
-    session.ear.check(isBusy: !task.isEmpty)
-    if session.ear.state == .deaf { try? openMicrophone() }  // until whatever took it lets go
+    let ear = session.ear
+    ear.check(isBusy: isBusy)
+    if ear.state == .deaf { try? openMicrophone() }  // until whatever took it lets go
+    if isBusy || checking || session.question != nil || session.speaker.isSpeaking || ear.state == .hearing || ear.state == .waiting { needed = Date() }
+    if accepted, -needed.timeIntervalSinceNow >= min(max(session.patience, Session.patiences.lowerBound), Session.patiences.upperBound) { doze() }
   }
 
   private func openMicrophone() throws {
@@ -146,13 +184,17 @@ import UIKit
       DispatchQueue.main.async {
         guard let self else { return }
         if let voice = self.session.ear.listen(to: data, isEchoing: self.session.speaker.isEchoing) { self.peer.voice.push(voice) }
+        if self.session.ear.isSpoken {
+          self.isAddressed = true
+          if self.isDozing { self.wake() }
+        }
         self.overlay?.status.hear(self.session.ear.loudness)
       }
     }
   }
 
   func setMuted(_ muted: Bool) {
-    guard session.ready else { return }
+    guard session.active else { return }
     do {
       muted ? microphone.mute() : try openMicrophone()
       session.muted = muted
@@ -176,14 +218,18 @@ import UIKit
 
   private func receive(_ event: Message) {
     let type = event.text("type")
+    // Only this is an answer. The assistant also thinks aloud once a second, all the time.
     if type.hasPrefix("computer.") || ((event["update"] as? Message)?["upsert_tasks"] as? [Message])?.isEmpty == false { session.ear.answered() }
     switch type {
     case "session.created":
-      (accepted, session.ready) = (true, true)
+      (accepted, needed) = (true, Date())
       session.log("WebRTC 已连接")
+      peer.voice.open()
+      guard !session.ready else { return rest() }
+      session.ready = true
       session.pulse(.thump)
-      setMuted(false)
-      watch = .scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.attend() } }
+      session.ear.state == .closed ? setMuted(false) : rest()
+      watch = .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.attend() } }
     case "memory.update":
       guard let update = event["update"] as? Message, !update.text("update_id").isEmpty else { return }
       (update["upsert_tasks"] as? [Message])?.forEach(track)
@@ -219,9 +265,10 @@ import UIKit
   /// A running task often has only the user's request; its title may not arrive until it is finished.
   private func track(_ item: Message) {
     guard let id = item["id"] as? Int else { return }
+    (needed, isAddressed) = (Date(), true)
     let title = item.text("title"), request = item.text("request")
-    if !request.isEmpty, session.dive?.entries.contains(where: { $0.id == "request-\(id)" }) == false {
-      session.note(.init(id: "request-\(id)", kind: .request, text: request))
+    if !request.isEmpty, session.dive?.entries.contains(where: { $0.id == "request-\(calls)-\(id)" }) == false {
+      session.note(.init(id: "request-\(calls)-\(id)", kind: .request, text: request))
     }
     if item["state"] as? String ?? "active" == "active", item["hidden"] as? Bool != true {
       taskID = id
@@ -252,7 +299,7 @@ import UIKit
       if command.kind == "hangup" { session.stop() } else if note?.isValid != true { rest() }
       return false
     // The frame the assistant was looking at must still be known, otherwise its coordinates are out of date.
-    case let kind where step == "ready" && !kind.isEmpty && !checking && peer.clock.remembers(captured):
+    case let kind where step == "ready" && !kind.isEmpty && !checking && clock.remembers(captured):
       run(command, id, captured: Double(captured) / 1000 - 2_208_988_800)
     case let kind:
       opensApp = false
@@ -272,7 +319,7 @@ import UIKit
       if let text = update["append"] as? String { draft[field] = draft.text(field) + text }
       if let points = update["append"] as? [Any] { draft[field] = (draft[field] as? [Any] ?? []) + points }
     }
-    guard InkCanvas.commands.contains(draft.kind) else { return }
+    guard isAddressed, InkCanvas.commands.contains(draft.kind) else { return }
     drafts[id] = draft
     _ = overlay?.ink.apply(draft, id: id, preview: true)
   }
@@ -280,9 +327,11 @@ import UIKit
   private func run(_ command: Message, _ id: String, captured: TimeInterval) {
     var command = command
     if opensApp, command.kind == "text" { command["type"] = "computer.open" }
-    opensApp = command.key == "open_app"
+    (opensApp, isUsersTurn) = (command.key == "open_app", command.key == "wait_for_user")
+    let isGreeting = !isAddressed && InkCanvas.commands.contains(command.kind)  // nobody needs to hear that it is there to help
+    if !isUsersTurn, !isGreeting { needed = Date() }
     switch command.kind {
-    case _ where opensApp: answer(id, .done)
+    case _ where opensApp || isUsersTurn || isGreeting: answer(id, .done)
     case let kind where InkCanvas.commands.contains(kind):
       let text = command.text("text"), done = overlay?.ink.apply(command, id: id) ?? (session.speaksReplies && !text.isEmpty)
       if !text.isEmpty {
