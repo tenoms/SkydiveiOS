@@ -15,7 +15,7 @@ final class HomeController: UIHostingController<HomeView> {
 
 struct HomeView: View {
   let onSky: (Bool) -> Void
-  @StateObject private var session = Session()
+  @StateObject private var session = Session.shared
   @State private var path = [Dive]()
   @State private var settings: SettingsView.Page?
   @State private var isReading = false  // the list has been pulled up to the clock
@@ -40,7 +40,7 @@ struct HomeView: View {
     }
     .tint(.words)
     .sheet(item: $settings) { SettingsView(session: session, start: $0) }
-    .onAppear(perform: arrive)
+    .onAppear { if !session.isAway { arrive() } }  // or a shortcut has opened the app, and nobody sees it
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in arrive() }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in session.isAway = true }
     .onChange(of: path.isEmpty && !session.active && !isReading, perform: onSky)
@@ -52,7 +52,7 @@ struct HomeView: View {
     session.refreshQuotas()
   }
 
-  private func colour(_ i: Int) -> Color { Daylight.colour(i, isDark: scheme == .dark) }
+  private func colour(_ i: Int) -> Color { Daylight(isDark: scheme == .dark).colour(i) }
 
   /// Before the jump: the ball above the clouds, and past dives below it.
   private var ground: some View {

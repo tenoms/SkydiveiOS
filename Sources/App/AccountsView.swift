@@ -155,32 +155,11 @@ struct AccountMenu: View {
         Divider()
         Button(action: onManage) { Label("添加或管理账号", systemImage: "person.crop.circle.badge.plus") }
       } label: {
-        HStack(spacing: 10) {
-          AccountBadge(account: account, quota: session.quotas[account.id])
-          VStack(alignment: .leading, spacing: 1) {
-            let window = account.isExpired ? nil : session.quotas[account.id]?.tightest
-            Text(account.isExpired ? "登录已过期" : window?.text ?? "").font(.footnote.weight(.semibold))
-            if let reset = window?.reset { Text(reset).font(.caption).opacity(0.8) }
-          }
-          .monospacedDigit()
-        }
-        .id(account.id).transition(.opacity)
+        AccountLabel(account: account, quota: session.quotas[account.id])
+          .id(account.id).transition(.opacity)
       }
       .foregroundColor(.white).animation(.easeOut(duration: 0.25), value: account.id)
       .accessibilityLabel("账号 \(account.name)，\(session.standing(of: account))")
     }
-  }
-}
-
-/// The initial of an account, in a ring that shows how much of its plan is left.
-struct AccountBadge: View {
-  let account: Account, quota: Quota?
-
-  var body: some View {
-    let left = account.isExpired ? 0 : quota?.tightest.left ?? 0, isLow = account.isExpired || quota?.tightest.isLow == true
-    let colour = isLow ? AnyShapeStyle(Color.ripcord) : AnyShapeStyle(.foreground)
-    Text(account.name.prefix(1).uppercased()).font(.system(size: 14, weight: .semibold)).frame(width: 32, height: 32)
-      .background(Circle().stroke(colour, lineWidth: 2.5).opacity(isLow ? 0.45 : 0.22))
-      .overlay(Circle().trim(from: 0, to: left).stroke(colour, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90)))
   }
 }

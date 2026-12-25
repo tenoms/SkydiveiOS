@@ -34,5 +34,9 @@ uint32_t IOHIDEventGetType(IOHIDEventRef event);
 void CARenderServerRenderDisplay(kern_return_t port, CFStringRef display, IOSurfaceRef surface, int x, int y);
 CFIndex CARenderServerGetDirtyFrameCount(void *_Nullable reserved);
 
+// libproc: what is running
+int proc_listallpids(void *_Nullable ids, int size);
+int proc_name(int id, void *name, uint32_t size);
+
 CF_IMPLICIT_BRIDGING_DISABLED
 CF_ASSUME_NONNULL_END

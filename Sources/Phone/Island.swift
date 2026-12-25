@@ -20,7 +20,7 @@ final class Island: UIView, Beacon {
     (label.font, label.textColor, label.textAlignment, label.numberOfLines) = (.systemFont(ofSize: 14, weight: .semibold), .white, .center, 3)
     light.addSubview(sweep)
     [light, label].forEach(addSubview)
-    settle()
+    UIView.performWithoutAnimation(settle)  // it may have to show itself right away
     monitor?.addObserver(self)
   }
   required init?(coder: NSCoder) { nil }

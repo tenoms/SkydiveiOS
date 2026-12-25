@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// A ChatGPT sign-in taken over from Codex on the Mac.
-struct Account: Hashable, Identifiable {
+struct Account: Hashable, Identifiable, Sendable {
   let token: String, workspace: String?
   /// Read from the token, without checking it: this only serves to tell accounts apart. One person may have several workspaces.
   let id: String, name: String, plan: String, expiry: Date?
@@ -38,8 +38,8 @@ struct Account: Hashable, Identifiable {
 }
 
 /// How much of a plan is left. A plan has a window of a few hours and one for the week, and each fills up again at its own time.
-struct Quota {
-  struct Window: Identifiable {
+struct Quota: Codable {
+  struct Window: Identifiable, Codable {
     let left: Double, hours: Int, renewal: Date?  // left: from 0 to 1
     var id: Int { hours }
 
@@ -106,6 +106,7 @@ struct Accounts {
     // Earlier versions knew a single account, stored just like auth.json.
     accounts.all = (json["accounts"] as? [Message] ?? [json["tokens"] as? Message ?? json]).compactMap { Account($0) }
     accounts.choice = json["current"] as? String
+    if found == nil { try? accounts.save() }  // to the keychain, the only place that the widgets can see
     return accounts
   }
 

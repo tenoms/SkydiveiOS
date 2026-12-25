@@ -11,7 +11,9 @@ import SwiftUI
     var dive: Dive?  // the one in progress
   }
   /// What the user can do about a call.
-  enum Wish: String, Codable { case stop, mute, unmute, speak, hush, wipe, allow, refuse }
+  enum Wish: String, Codable { case stop, mute, unmute, speak, hush, wipe, allow, refuse, watch, leave }
+
+  static let shared = Session()  // the one of the app
 
   @Published private(set) var now = Now()
   @Published var accounts = Accounts.load()
@@ -46,25 +48,28 @@ import SwiftUI
     guard let account else { return now.failure = "请先导入账号。" }
     guard !account.isExpired else { return now.failure = "\(account.name) 的登录已过期，请更新。" }
     (now.active, now.failure, now.dive, now.rttMs) = (true, nil, Dive(), nil)
-    guard outlivesApp, !Outpost.isHere else {
-      do { call = try Call(self, account) } catch { stop(error: error.localizedDescription) }
-      return
+    guard outlivesApp || isAway, !Outpost.isHere else {  // an app that nobody has opened does not last
+      do { call = try Call(self, account) } catch { return stop(error: error.localizedDescription) }
+      OnAir.isOn = true
+      return Shelf.refresh()
     }
     now.status = "正在连接…"
     Outpost.launch() ? join(patience: 50) : stop(error: "后台通话没能启动。")
   }
 
   /// Whether the user is in another app. The floating status is for then, and a call that runs on its own is followed only until then.
-  var isAway = false {
+  var isAway = UIApplication.isAway {
     didSet {
       call?.overlay?.status.reveal(isAway)
-      if isAway { line = nil }
+      line?.send(isAway ? Wish.leave : .watch)
+      if isAway, !isVisiting { line = nil }
     }
   }
+  private var isVisiting = false
 
   /// Follows the call that runs on its own, if there is one. A new one takes a moment to answer.
   func join(patience: Int = 0) {
-    guard call == nil, line == nil, !isAway else { return }
+    guard call == nil, line == nil, !isAway || isVisiting else { return }
     process = 0
     line = Line(onMessage: { [weak self] in self?.follow($0) }, onEnd: { [weak self] in
       guard let self else { return }
@@ -73,7 +78,45 @@ import SwiftUI
       // One that was well when the user left has simply ended since.
       if self.now.active { self.part(self.process == 0 && self.now.ready ? nil : "后台通话中断了，请重新开始。") }
     })
+    line?.send(isAway ? Wish.leave : .watch)
   }
+
+  /// Lets a widget or a shortcut see to the call while the user is somewhere else. One at a time, as a finger may tap twice.
+  func visit(_ work: (Session) async throws -> Void) async rethrows {
+    guard !isVisiting else { return }
+    let time = UIApplication.shared.beginBackgroundTask()
+    isVisiting = true
+    defer {
+      isVisiting = false
+      if isAway { line = nil }
+      UIApplication.shared.endBackgroundTask(time)
+    }
+    join()
+    while line != nil, process == 0 { await pause() }
+    try await work(self)
+  }
+
+  /// Starts a call, and is done when the assistant is on the line.
+  func ring() async throws {
+    start()
+    while now.active, !now.ready { await pause() }
+    if let failure = now.failure { throw issue(failure) }
+  }
+
+  func hangUp() async {
+    carryOut(.stop)
+    while now.active { await pause() }
+  }
+
+  /// Starts a call from a widget, or ends the one there is. The app comes to the front only to say what is wrong.
+  func toggle() {
+    if isVisiting, let dive = now.dive, dive.start.timeIntervalSinceNow < -1 { return carryOut(.stop) }  // while it connects, but not when a finger taps twice
+    Task {
+      do { try await visit { $0.active ? await $0.hangUp() : try await $0.ring() } } catch { Task.detached { openSkydive(inBackground: false) } }
+    }
+  }
+
+  private func pause() async { try? await Task.sleep(nanoseconds: 50_000_000) }
 
   private func follow(_ report: Outpost.Report) {
     (process, ear.sound) = (report.process, report.sound)
@@ -90,7 +133,7 @@ import SwiftUI
   func carryOut(_ wish: Wish) {
     if let line {
       line.send(wish)
-      if wish == .stop { after(3) { [process] in if self.line === line, process > 0 { kill(process, SIGKILL) } } }  // nothing else could end one that hangs
+      if wish == .stop { after(3) { [weak line, process] in if let line, self.line === line, process > 0 { kill(process, SIGKILL) } } }  // nothing else could end one that hangs
       return
     }
     switch wish {
@@ -99,6 +142,7 @@ import SwiftUI
     case .speak, .hush: speaksReplies = wish == .speak
     case .wipe: call?.overlay?.ink.clear()
     case .allow, .refuse: call?.decide(wish == .allow)
+    case .watch, .leave: isAway = wish == .leave
     }
   }
 
@@ -116,6 +160,7 @@ import SwiftUI
       log("错误：\(error)")
       if wasReady { say(error) }  // the user may well be looking at another app
     } else if wasActive { log("会话已结束") }
+    OnAir.isOn = false
     refreshQuotas()  // it may well be what went wrong
     if keepsDives, let dive = now.dive, dive.isWorthKeeping { dives.insert(dive, at: 0) }
     now.dive = nil
@@ -180,7 +225,6 @@ import SwiftUI
   func replace(_ old: Account, with new: Account) {
     accounts.replace(old, with: new)
     keepAccounts()
-    refreshQuotas()
   }
 
   func remove(_ account: Account) {
@@ -191,9 +235,11 @@ import SwiftUI
   private func keepAccounts() {
     now.failure = nil  // it was about the account as it was before
     do { try accounts.save() } catch { now.failure = "账号没能存下来：\(error.localizedDescription)" }
+    refreshQuotas()
   }
 
   func refreshQuotas() {
+    Shelf.refresh()
     for account in accounts.all where !account.isExpired {
       Task { if let quota = await Service.quota(account) { quotas[account.id] = quota } }
     }
@@ -205,3 +251,5 @@ import SwiftUI
     return quotas[account.id].map { [$0.tightest.isEmpty ? "已用完" : $0.tightest.percent, $0.tightest.reset].compactMap { $0 }.joined(separator: "，") } ?? account.plan
   }
 }
+
+extension UIApplication { static var isAway: Bool { shared.applicationState == .background } }

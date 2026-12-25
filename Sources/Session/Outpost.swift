@@ -43,9 +43,9 @@ import UIKit
     clock = .scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick(onEnd) } }
   }
 
-  /// The line is open while the app is in front.
+  /// The line is open while the app is in front, or sees to the call for a widget or a shortcut.
   private func answer(_ connection: NWConnection) {
-    (told, session.isAway) = (nil, false)
+    told = nil
     line = Line(connection, onMessage: { [weak self] in self?.session.carryOut($0) }, onEnd: { [weak self] in
       self?.line = nil
       self?.session.isAway = true

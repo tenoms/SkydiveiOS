@@ -5,6 +5,7 @@
 - **无需越狱**：通过 CoreTrust 签名赋予私有 entitlements 实现无感抓屏、全局触控/滑动/按键、中文输入（剪贴板 + `HID ⌘V`）、全局透明悬浮标注层与用户接手监听。
 - **无需 Mac 端 / Python**：内置开源 [`livekit/webrtc-xcframework`](https://github.com/livekit/webrtc-xcframework) 的 `ios-arm64` 切片（通过 [Tools/fetch_webrtc.py](Tools/fetch_webrtc.py) 按 HTTP Range 仅拉取 ~5.6 MB），纯 Swift 原生构建，无 SPM 依赖。
 - **多账号**：可以存放多个账号，点主页左上角随时切换，并看到每个账号的剩余额度。每个账号的登录内容都能直接编辑。
+- **小组件和快捷指令**：桌面和锁屏上有玻璃球小组件，点一下开始，再点一下结束；「快捷指令」里有四个动作。都不会进入 App 的界面。
 - **轻量登录态**：支持从「文件」导入或直接粘贴 `~/.codex/auth.json`（或 `access_token`），存储在当前设备 Keychain / 本机目录。
 
 ## 构建
@@ -21,8 +22,9 @@
 
 | 目录 | 内容 |
 |---|---|
-| `Sources/App` | 界面：`HomeView` 主页与记录列表，`LiveView` 进行中，`DiveView` 一次过程的对话与回放，`SettingsView` 设置，`Sky` 背景的天空（Metal） |
-| `Sources/Session` | `Session` 是界面看到的状态；`Call` 是一次连接，处理服务端消息和指令；`Outpost` 让它在独立的进程里运行，`Line` 把那个进程和 App 连起来；`Service` 是两个 HTTPS 请求；`Dive` 是一次过程的完整记录；另有登录态 |
+| `Sources/App` | 界面：`HomeView` 主页与记录列表，`LiveView` 进行中，`DiveView` 一次过程的对话与回放，`SettingsView` 设置，`Sky` 背景的天空（Metal）；另有 `Shortcuts`，快捷指令里的动作 |
+| `Widgets` | `Extension` 是小组件，账号、额度和天色用的是 `Sources` 里的同一份代码；`App` 是它所属的隐藏 App，装在 Skydive 里面，由 `Sources/App/Shelf` 登记和更新 |
+| `Sources/Session` | `Session` 是界面看到的状态；`Call` 是一次连接，处理服务端消息和指令；`Outpost` 让它在独立的进程里运行，`Line` 把那个进程和 App 连起来；`Service` 是两个 HTTPS 请求，`Briefing` 是开始通话时告诉助手的内容；`Dive` 是一次过程的完整记录；另有登录态 |
 | `Sources/Phone` | 手机操作：指令回放、HID 触控按键、抓屏、悬浮层与标注；通话状态在有灵动岛的手机上由 `Island` 显示，其他手机上是 `Pill`。`PrivateAPI.h` 声明用到的系统私有函数 |
 | `Sources/Voice` | 麦克风、听觉（`Ear`：拉平音量、判断是否听到人声和回应）、播报、Siri 嗓音 |
 | `Sources/WebRTC` | 连接、带时间戳的 H.264 编码器、音频输入 |
@@ -57,6 +59,21 @@
 - 中文文字输入（`UIPasteboard` + `HID ⌘V`）
 - 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
+
+## 2.5 的改动
+
+安装或升级后先打开一次 Skydive：它会登记小组件，并把账号移到小组件也能读到的地方，「快捷指令」里才会列出动作。
+
+- **小组件**：小号是天空、玻璃球、当前账号和最紧张的那个额度，中号再列出每个额度和重置时间；锁屏有圆形、长方形和日期旁的一行字。通话时玻璃球变成橙色的停止键。额度每半小时查询一次，切换账号、回到 App 或通话结束时立即更新；没有网络时显示上次查到的。
+- **点一下就通话，不进入界面**：画面停在原处，灵动岛从「正在连接」开始显示；通话中再点一下就结束。没能连上时才打开 Skydive，写明原因。在锁屏上点，解锁后回到原来的画面。
+- **藏在里面的 App**：iOS 16 点小组件一定会打开它所属的 App。所以小组件属于 Skydive 里面的另一个 App `Widgets.app`，它没有图标（`SBAppTags`），也永远只在后台启动（`SBLaunchSuspendedAlways`，只对登记为「系统」的 App 有效），唯一的工作是让 Skydive 在后台开始通话。苹果自己的 `FaceTimeLinkTrampoline` 也是这样做的。扩展的权限 `com.apple.chrono.open-urls-direct` 让 SpringBoard 直接打开小组件的链接，否则会先闪过一个空白的启动画面。
+- **只装一个包**：TrollStore 只向系统登记它安装的那个 App，里面的由 Skydive 自己登记（`Shelf.setUp`），做法和 TrollStore 的 `uicache.m` 相同，需要 `com.apple.private.mobileinstall.allowedSPI` 和 `com.apple.private.MobileContainerManager.allowed`。每次安装后第一次打开时登记一次，并结束还在运行的旧小组件进程，否则系统会继续用旧的。
+- **删除 Skydive 之后**：系统仍记着里面的小组件，添加小组件的列表里会留下一个空的 Skydive。重新安装 Skydive 就会恢复正常；在 TrollStore 的设置里重建图标缓存应当也能清除（依据它的源码，没有实测）。
+- **快捷指令**：「开始通话」「结束通话」「切换账号」「查询剩余额度」。都在后台完成，所以可以把「开始通话」绑到「轻点背面」，助手直接看到你正在用的 App。连上助手后动作才算完成，没连上时会写明原因。「查询剩余额度」得到一个数字，可以用来判断，例如不足 10 就切换账号。
+- **后台开始**：小组件和快捷指令都在后台唤起 Skydive，由它启动独立的通话进程，连上后就离开（`Session.visit`）。即使关闭了「划掉后继续通话」也是这样，因为在后台被唤起的 App 随时会被系统挂起。
+- **更新小组件**：`WidgetCenter` 只管得到自己 App 的小组件，而且系统可以把后台的更新推迟十几分钟。`CHSToolSupportService`（需要 `com.apple.chronod.toolservices`）是给开发工具用的，不受限制，点下去不到一秒玻璃球就变色。是否在通话由 Darwin 通知的状态值告诉小组件（`OnAir`）。
+- **小组件里的天空**：小组件不能使用 GPU，所以 `Widgets/Extension` 里的四张图由 `Tools/sky.swift` 在 Mac 上用同一份 `Sky.metal` 画好，再按当地时间混合。改了天空或颜色后需要重画，命令写在文件开头。
+- **共用登录**：账号改存到 `keychain-access-groups` 指定的 Keychain 组里，小组件才读得到。以前存在文件里的账号，会在第一次打开时移进去。
 
 ## 2.4 的改动
 
@@ -151,6 +168,9 @@
 ## 注意事项
 
 - `platform-application` 会收紧沙盒：用到的每一种 IOKit 客户端都要写进 `entitlements.plist` 的 `iokit-user-client-class`，例如 JPEG 硬件编解码需要 `AppleJPEGDriverUserClient`，Metal 需要 `AGXDeviceUserClient`。模拟器没有这层限制，漏写只会在真机上暴露。
+- 模拟器不认私有权限，`Tests/preview.sh` 只好把里面的 App 单独安装，并登记为「用户」类型。所以在那里点小组件会闪过启动画面，隐藏的 App 也有图标；手机上不会。
+- 不要改小组件的文件名 `SkydiveWidgets`：`launchd` 会记住一个标识对应的文件名，改了之后小组件在重启手机前可能无法启动（error 111）。
+- 小组件按 iOS 16 编写。iOS 17 要求改用 `containerBackground`，否则小组件只显示一行提示；手边没有 iOS 17 可以验证，所以还没有加。
 - iOS 无第三方公开 `AXUIElement` 界面树，会话使用纯视觉坐标。
 - 部分银行、密码框、DRM 视频等受保护图层可能出现黑帧或拒绝粘贴。
 - 仅用于个人设备测试与授权账号使用。

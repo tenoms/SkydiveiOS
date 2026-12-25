@@ -8,23 +8,18 @@ framework="${WEBRTC_FRAMEWORK_PATH:-.build/webrtc/LiveKitWebRTC.framework}"
 mkdir -p .build
 stage=$(mktemp -d .build/pack.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
-app="$stage/Payload/SkydiveiOS.app"
+app="$stage/Payload/SkydiveiOS.app" inner="$stage/Payload/SkydiveiOS.app/Widgets.app" target=arm64-apple-ios16.0
 mkdir -p "$app/Frameworks"
-cp Info.plist "$app"
-for icon in Resources/AppIcon*.png; do
-    [[ "${icon:t}" == "AppIcon1024.png" ]] && continue
-    cp "$icon" "$app"
-done
 ditto "$framework" "$app/Frameworks/LiveKitWebRTC.framework"
 rm -f "$app/Frameworks/LiveKitWebRTC.framework/.version"
-ldid -S "$app/Frameworks/LiveKitWebRTC.framework/LiveKitWebRTC"
 
-xcrun -sdk iphoneos swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-ios16.0 \
-    -import-objc-header Sources/Phone/PrivateAPI.h -F "${framework:h}" Sources/**/*.swift \
-    -Xlinker -weak_framework -Xlinker IOKit -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -o "$app/SkydiveiOS"
-xcrun -sdk iphoneos metal -target air64-apple-ios16.0 Sources/App/Sky.metal -o "$app/default.metallib"
-strip -x "$app/SkydiveiOS"
-ldid -Sentitlements.plist "$app/SkydiveiOS"
+Tools/bundle.sh "$app" iphoneos $target -O -import-objc-header Sources/Phone/PrivateAPI.h -F "${framework:h}" Sources/**/*.swift \
+    -Xlinker -weak_framework -Xlinker IOKit -Xlinker -rpath -Xlinker @executable_path/Frameworks
+Tools/widgets.sh "$inner" iphoneos $target Sources/Session/Service.swift
+strip -x "$app/SkydiveiOS" "$inner/Starter" "$inner/PlugIns/Widgets.appex/SkydiveWidgets"
+ldid -S "$app/Frameworks/LiveKitWebRTC.framework/LiveKitWebRTC"
+ldid -SWidgets/Extension/entitlements.plist "$inner/PlugIns/Widgets.appex/SkydiveWidgets"
+ldid -Sentitlements.plist "$inner/Starter" "$app/SkydiveiOS"
 
 rm -f SkydiveiOS.tipa
 (cd "$stage" && zip -qr "$OLDPWD/SkydiveiOS.tipa" Payload)

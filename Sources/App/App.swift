@@ -10,9 +10,16 @@ import SwiftUI
   }
 
   func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    DispatchQueue.global().async(execute: Shelf.setUp)
     window = UIWindow(frame: UIScreen.main.bounds)
     window?.rootViewController = HomeController()
     window?.makeKeyAndVisible()
+    return true
+  }
+
+  /// Comes from the starter, after a tap on a widget.
+  func application(_ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any]) -> Bool {
+    Session.shared.toggle()
     return true
   }
 }

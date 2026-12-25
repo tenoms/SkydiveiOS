@@ -1,3 +1,4 @@
+import notify
 import os
 import UIKit
 
@@ -67,6 +68,31 @@ extension Message {
     let value = (self[key] as? NSNumber)?.doubleValue ?? Double(text(key).trimmed)
     return value?.isFinite == true ? value : nil
   }
+}
+
+/// Whether a call is going on. The system keeps it, so that the widgets can tell as well.
+enum OnAir {
+  private static let token: Int32 = {
+    var token: Int32 = 0
+    notify_register_check("io.github.tenoms.skydive-ios.on-air", &token)
+    return token
+  }()
+  static var isOn: Bool {
+    get {
+      var state: UInt64 = 0
+      notify_get_state(token, &state)
+      return state > 0
+    }
+    set { notify_set_state(token, newValue ? 1 : 0) }
+  }
+}
+
+extension URL { static let start = URL(string: "skydive://start")! }
+
+/// Brings Skydive to the front, or has it do something where the user does not see it. Waits until that has happened.
+func openSkydive(_ url: URL? = nil, inBackground: Bool) {
+  _ = systemFunction("SBSLaunchApplicationWithIdentifierAndURLAndLaunchOptions", in: "SpringBoardServices", as: (@convention(c) (CFString, CFURL?, CFDictionary?, CFDictionary?, Bool) -> Int32).self)?(
+    "io.github.tenoms.skydive-ios" as CFString, url as CFURL?, nil, nil, inBackground)
 }
 
 extension String { var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) } }

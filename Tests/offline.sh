@@ -6,7 +6,7 @@ device="${1:-booted}"
 [[ "$device" == booted ]] || xcrun simctl bootstatus "$device" -b >/dev/null
 out=$(mktemp -d /tmp/skydive-offline.XXXXXX)
 trap 'rm -rf "$out"' EXIT
-sources=(Sources/Support.swift Sources/Session/*.swift Sources/Voice/{Ear,Loudness,Speaker}.swift Sources/Phone/{Fingertip,InkCanvas,Island,Mark,Overlay,PhoneActions,Pill,ScreenCapture}.swift)
+sources=(Sources/Support.swift Sources/Session/*.swift Sources/App/Shelf.swift Sources/Voice/{Ear,Loudness,Speaker}.swift Sources/Phone/{Fingertip,InkCanvas,Island,Mark,Overlay,PhoneActions,Pill,ScreenCapture}.swift)
 xcrun -sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios16.0-simulator" \
     -import-objc-header Sources/Phone/PrivateAPI.h $sources Tests/{Stubs,Offline}.swift -o "$out/Offline"
 xcrun simctl spawn "$device" "$out/Offline"

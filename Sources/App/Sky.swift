@@ -22,20 +22,14 @@ struct Sky: UIViewRepresentable {
 /// Draws the clouds into a small picture that gains detail from frame to frame, then that picture onto the screen.
 /// It watches what this costs: the phone has to stay quick to the touch, whatever the weather.
 final class SkyView: MTKView {
-  /// Matches the struct in Sky.metal, field for field.
-  private struct Scene {
-    var size = SIMD2<Float>(), tilt = SIMD2<Float>(), orb = SIMD2<Float>()  // of the ball: the height of its middle, from -1 to 1, and its radius
-    var time: Float = 0, depth: Float = 0, fall: Float = 0, glow: Float = 0, fresh: Float = 1, flare: Float = 0, turn: Float = 0
-  }
-
   var pace = Sky.Pace.floating, isDark = false, isTouched = false, loudness: () -> Float = { 0 }
   var isCovered = false { didSet { rest() } }
   private var tools: SkyTools?, picture: MTLTexture?
-  private var scene = Scene(), palette = [SIMD3<Float>](), speed: Float = 0, last = CACurrentMediaTime()
+  private var scene = SkyTools.Scene(), palette = [SIMD3<Float>](), speed: Float = 0, last = CACurrentMediaTime()
   private var detail = 0.5, cost = 0.0  // cloud pixels per point, and the seconds a frame takes the GPU
   private let motion = CMMotionManager()
   private var hand = SIMD2<Float>(), sway: Float = 0  // which way it is held, and how much that is changing
-  private var isAway = false { didSet { rest() } }
+  private var isAway = UIApplication.isAway { didSet { rest() } }
 
   init() {
     super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
@@ -44,7 +38,7 @@ final class SkyView: MTKView {
       NotificationCenter.default.addObserver(forName: moment, object: nil, queue: .main) { [weak self] _ in self?.isAway = isAway }
     }
     DispatchQueue.global(qos: .userInitiated).async { [weak self, device] in
-      let tools = device.flatMap(SkyTools.init)
+      let tools = device?.makeDefaultLibrary().flatMap(SkyTools.init)
       if tools == nil { appLog.error("The sky cannot be drawn: no access to the GPU, or no shader") }
       DispatchQueue.main.async {
         self?.tools = tools
@@ -80,9 +74,9 @@ final class SkyView: MTKView {
     guard let picture else { return }
     let pass = MTLRenderPassDescriptor()
     (pass.colorAttachments[0].texture, pass.colorAttachments[0].loadAction) = (picture, isNew ? .clear : .load)  // new memory may hold anything
-    paint(tools.clouds, from: tools.grain, in: pass, CGSize(width: picture.width, height: picture.height), buffer)
+    tools.paint(scene, palette, with: tools.clouds, from: tools.grain, in: pass, CGSize(width: picture.width, height: picture.height), buffer)
     guard let screen = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
-    paint(tools.screen, from: picture, in: screen, drawableSize, buffer)
+    tools.paint(scene, palette, with: tools.screen, from: picture, in: screen, drawableSize, buffer)
     buffer.present(drawable)
     buffer.addCompletedHandler { [weak self] done in
       let seconds = done.gpuEndTime - done.gpuStartTime
@@ -91,23 +85,12 @@ final class SkyView: MTKView {
     buffer.commit()
   }
 
-  private func paint(_ pipeline: MTLRenderPipelineState, from texture: MTLTexture, in pass: MTLRenderPassDescriptor, _ size: CGSize, _ buffer: MTLCommandBuffer) {
-    guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-    scene.size = SIMD2(Float(size.width), Float(size.height))
-    encoder.setRenderPipelineState(pipeline)
-    encoder.setFragmentBytes(&scene, length: MemoryLayout<Scene>.stride, index: 0)
-    encoder.setFragmentBytes(palette, length: MemoryLayout<SIMD3<Float>>.stride * palette.count, index: 1)
-    encoder.setFragmentTexture(texture, index: 0)
-    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-    encoder.endEncoding()
-  }
-
   /// Moves everything a little closer to where it is heading.
   private func advance() {
     let now = CACurrentMediaTime(), step = Float(min(0.1, now - last)), isStill = UIAccessibility.isReduceMotionEnabled
     last = now
     func share(_ rate: Float) -> Float { 1 - exp(-step * rate) }
-    let fall: Float = pace == .floating ? 0 : 1, light = Daylight.palette(isDark: isDark)
+    let fall: Float = pace == .floating ? 0 : 1, light = Daylight(isDark: isDark).palette
 
     scene.fall += (fall - scene.fall) * (isStill ? 1 : share(pace == .floating ? 2.6 : 1.7))
     speed += ([.floating: 0, .falling: 2.4, .gliding: 0.4][pace]! - speed) * share(1.4)
@@ -134,54 +117,4 @@ final class SkyView: MTKView {
     appLog.notice("The sky took \(self.cost * 1000, format: .fixed(precision: 1)) ms a frame at \(self.detail, format: .fixed(precision: 2))")
     (detail, cost, picture) = (detail * 0.8, 0, nil)
   }
-}
-
-/// What the GPU needs to draw the sky. Takes a moment to prepare.
-private struct SkyTools {
-  let queue: MTLCommandQueue, clouds: MTLRenderPipelineState, screen: MTLRenderPipelineState, grain: MTLTexture
-
-  init?(_ device: MTLDevice) {
-    let side = 128, block = MTLTextureDescriptor()
-    (block.textureType, block.pixelFormat, block.width, block.height, block.depth) = (.type3D, .r8Unorm, side, side, side)
-    (block.usage, block.storageMode) = ([.shaderRead, .shaderWrite], .private)
-    func pipeline(_ name: String, _ format: MTLPixelFormat, adds: Bool, _ library: MTLLibrary) throws -> MTLRenderPipelineState {
-      let plan = MTLRenderPipelineDescriptor(), target = plan.colorAttachments[0]!
-      (plan.vertexFunction, plan.fragmentFunction) = (library.makeFunction(name: "skyVertex"), library.makeFunction(name: name))
-      (target.pixelFormat, target.isBlendingEnabled, target.sourceRGBBlendFactor, target.destinationRGBBlendFactor) = (format, adds, .sourceAlpha, .oneMinusSourceAlpha)
-      return try device.makeRenderPipelineState(descriptor: plan)
-    }
-    guard let library = device.makeDefaultLibrary(), let bake = library.makeFunction(name: "skyGrain").flatMap({ try? device.makeComputePipelineState(function: $0) }),
-          let clouds = try? pipeline("skyClouds", .rgba16Float, adds: true, library), let screen = try? pipeline("skyScreen", .bgra8Unorm, adds: false, library),
-          let queue = device.makeCommandQueue(), let grain = device.makeTexture(descriptor: block),
-          let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeComputeCommandEncoder() else { return nil }
-    (self.queue, self.clouds, self.screen, self.grain) = (queue, clouds, screen, grain)
-    encoder.setComputePipelineState(bake)
-    encoder.setTexture(grain, index: 0)
-    encoder.dispatchThreadgroups(MTLSize(width: side / 8, height: side / 8, depth: side / 8), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 8))
-    encoder.endEncoding()
-    buffer.commit()
-  }
-}
-
-/// The colours outside: straight up, at the horizon and straight down, the sunny and the shady side of a cloud, and the stars.
-enum Daylight {
-  private static let dawn = colours(0x24386F, 0xF0A58F, 0xE8C6CF, 0xFFE9DC, 0x9C93BE, 0), day = colours(0x0F4FAE, 0x8CC8F2, 0x7DBDF0, 0xFFFFFF, 0x8FB4DE, 0)
-  private static let dusk = colours(0x231F58, 0xEE8465, 0xF0A98C, 0xFFD2AE, 0x8A6A9C, 0), night = colours(0x050A20, 0x2A4684, 0x070E28, 0x7083BC, 0x162248, 0xFFFFFF)
-  private static let hours = [(4.5, dusk), (6.5, dawn), (8.5, day), (16.5, day), (18.5, dusk)]
-
-  /// Night whenever the phone is set to dark. Otherwise by the clock, with a sunset that lasts until morning.
-  static func palette(isDark: Bool, at date: Date = Date()) -> [SIMD3<Float>] {
-    let hour = date.timeIntervalSince(Calendar.current.startOfDay(for: date)) / 3600
-    guard !isDark, let next = hours.firstIndex(where: { $0.0 > hour }), next > 0 else { return isDark ? night : dusk }
-    let (from, to) = (hours[next - 1], hours[next]), share = Float((hour - from.0) / (to.0 - from.0))
-    return zip(from.1, to.1).map { $0 + ($1 - $0) * share }
-  }
-
-  /// The same for the interface, by its place in the list.
-  static func colour(_ i: Int, isDark: Bool) -> Color {
-    let c = palette(isDark: isDark)[i]
-    return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
-  }
-
-  private static func colours(_ hex: UInt32...) -> [SIMD3<Float>] { hex.map { SIMD3(Float($0 >> 16 & 255), Float($0 >> 8 & 255), Float($0 & 255)) / 255 } }
 }

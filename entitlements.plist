@@ -54,11 +54,23 @@
     <true/>
     <key>com.apple.springboard.system-component-layout-monitoring</key>
     <true/>
+    <key>com.apple.chronod.toolservices</key>
+    <true/>
+    <key>com.apple.private.MobileContainerManager.allowed</key>
+    <true/>
+    <key>com.apple.private.mobileinstall.allowedSPI</key>
+    <array>
+        <string>InstallForLaunchServices</string>
+    </array>
     <key>com.apple.private.mediaexperience.startrecordinginthebackground.allow</key>
     <true/>
     <key>com.apple.private.tcc.allow</key>
     <array>
         <string>kTCCServiceMicrophone</string>
+    </array>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>io.github.tenoms.skydive-ios</string>
     </array>
     <key>get-task-allow</key>
     <true/>
