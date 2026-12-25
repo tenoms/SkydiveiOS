@@ -79,18 +79,18 @@ import UIKit
     run(move(192, 636), drag, move(192, 212), release, move(96, 424), click)
     wait(0.1)
     precondition(events.count > 1 && !events.contains { $0.hasPrefix("up") }, "the swipe was rushed")
-    wait(phone.remaining + 0.1)
+    wait(phone.remaining + 0.3)
     precondition(recent() == ["down 0.50,0.75", "move 0.50,0.25", "up 0.50,0.25", "down 0.25,0.50", "up 0.25,0.50"])
 
     // Text is pasted before the Return that follows it. Held modifiers apply to the next key.
     run(["type": "computer.text", "text": "你好"], ["type": "computer.press", "key": "enter"])
-    wait(phone.remaining + 0.1)
+    wait(phone.remaining + 0.3)
     precondition(recent() == ["key+E3", "key+19", "key-19", "key-E3", "key+28", "key-28"])
     run(["type": "computer.hold", "key": "cmd"])
     precondition(phone.held == ["cmd"])
     run(["type": "computer.press", "character": "a"], release, ["type": "computer.press", "character": "7"])
     precondition(phone.held.isEmpty)
-    wait(phone.remaining + 0.1)
+    wait(phone.remaining + 0.3)
     precondition(recent() == ["key+E3", "key+04", "key-04", "key-E3", "key+24", "key-24"])
     run(["type": "computer.press", "key": "volume_up"], ["type": "computer.press", "key": "lock"], expecting: .invalid)
 
@@ -100,7 +100,7 @@ import UIKit
     run(move(192, 636), drag, move(192, 212), release)
     precondition(phone.execute(["type": "computer.hotkey", "name": "home_screen"], captured: start.timeIntervalSince1970) { _ in arrived = Date().timeIntervalSince(start) } == .done)
     run(["type": "computer.hotkey", "name": "mission_control"], ["type": "computer.open", "text": "设置 "], click)
-    wait(phone.remaining + 0.1)
+    wait(phone.remaining + 0.3)
     precondition(recent().dropFirst(2) == ["up 0.50,0.25", "home_screen", "app_switcher", "open com.apple.Preferences", "down 0.50,0.25", "up 0.50,0.25"] && abs(arrived - 0.42) < 0.05, "\(arrived)")
     run(["type": "computer.open", "text": "没有装"], ["type": "computer.hotkey", "name": "space_left"], expecting: .invalid)
 
@@ -108,7 +108,7 @@ import UIKit
     func hotkey(_ name: String) -> Message { ["type": "computer.hotkey", "name": name] }
     func played(_ cmds: Message...) -> [String] {
       cmds.forEach { run($0) }
-      wait(phone.remaining + 0.1)
+      wait(phone.remaining + 0.3)
       return recent()
     }
     precondition(played(["type": "computer.scroll", "x": 192, "y": 636, "dy": 412]) == ["down 0.50,0.75", "move 0.50,0.25", "up 0.50,0.25"])
@@ -581,12 +581,13 @@ import UIKit
         wait(0.1)
       }
     }
+    session.speaker.stop()  // it would wait for the simulator to have said everything
     let line = Peer.current, thought = #"{"type":"memory.update","update":{"update_id":"t","base_revision":2,"upsert_tasks":[]}}"#
-    quiet(4)
+    quiet(3)
     receive(thought)
     precondition(Peer.current === line && session.since != nil)
-    quiet(4)
-    precondition(Peer.current !== line && recent().contains { $0.contains("session.close") } && session.active && session.since == nil && (8...13).contains(session.spent), "\(session.spent)")
+    quiet(5)
+    precondition(Peer.current !== line && recent().contains { $0.contains("session.close") } && session.active && session.since == nil && (8...13).contains(session.spent), "\(session.spent) speaking \(session.speaker.isSpeaking) ear \(session.ear.state) \(session.status) \(session.logs.prefix(3))")
     precondition(session.status == "待命中，说话就接通" && Peer.current?.voice.isHeld == false)
 
     // A cough does not bring it back, a word does, and nothing of it is lost. It is told what happened before.

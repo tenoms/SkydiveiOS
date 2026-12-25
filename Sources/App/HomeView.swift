@@ -27,7 +27,7 @@ struct HomeView: View {
       ZStack {
         LinearGradient(colors: [colour(0), colour(1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()  // until the sky is there
         Sky(pace: !session.active ? .floating : session.ready ? .gliding : .falling, isCovered: isReading || !path.isEmpty || settings != nil, isTouched: isTouched) { [weak session] in session?.ear.loudness ?? 0 }
-          .ignoresSafeArea()
+          .ignoresSafeArea().allowsHitTesting(false)  // a UIKit view that reaches past the safe area takes synthetic touches along the top, the gear's among them
         if session.active {
           LiveView(session: session).transition(.asymmetric(insertion: .identity, removal: .opacity))
         } else {

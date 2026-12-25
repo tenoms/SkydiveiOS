@@ -61,6 +61,10 @@
 - 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
 
+## 2.9.1 的改动
+
+- **模拟触摸也点得中主页右上角的齿轮**：手指点一直正常，经 HID 发出的触摸（测试脚本和 App 自己的 `HID` 都试过）却没有反应，要点到齿轮下面一点才行。背后的天空是包着 `MTKView` 的 `UIViewRepresentable`，又用 `ignoresSafeArea` 铺到安全区外；在 iOS 16.3.1 上，这样的视图会收走屏幕顶部约 100 点以内的模拟触摸，哪怕它在最底层（换成空白的 `UIView` 也一样）。手指为什么不受影响还不清楚。把 UIKit 视图设为不接受交互没有用，要在 SwiftUI 里写 `allowsHitTesting(false)`。
+
 ## 2.9 的改动
 
 这一版让额度用得更久。OpenAI 的说明是**按接通的时间算**：用付费点数时按秒扣，后台聆听即使没人说话也算；没有提到帧率、画面大小或操作多少。真机上看到的与此相符：助手没事时也每秒在想一次。所以画质不动，只减少接通的时间。不发画面和声音的连接 76 秒后会被服务端断开，能省的办法是挂断。
