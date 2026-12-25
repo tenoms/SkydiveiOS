@@ -1,0 +1,63 @@
+# Builds the .tipa on every change. A tag such as v2.9.1 also publishes it, with the notes from CHANGELOG.md.
+# No Apple ID, certificate or profile is involved, and no secret has to be set up: ldid only writes the entitlements, and TrollStore does the rest.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]  # does not apply to tags
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.2.app/Contents/Developer  # what the app is tested with
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version of the app
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::The tag is $GITHUB_REF_NAME, but Info.plist says $version"; exit 1; }
+      - run: brew install ldid
+      - run: ./build.sh
+      - name: Make sure that nobody's Apple identity is in it
+        run: |
+          unzip -q SkydiveiOS.tipa -d "$RUNNER_TEMP/tipa"
+          cd "$RUNNER_TEMP/tipa/Payload/SkydiveiOS.app"
+          for binary in SkydiveiOS Frameworks/LiveKitWebRTC.framework/LiveKitWebRTC Widgets.app/Starter Widgets.app/PlugIns/Widgets.appex/SkydiveWidgets; do
+            signature=$(codesign -dvv "$binary" 2>&1)
+            grep -q '^TeamIdentifier=not set$' <<< "$signature" && ! grep -q '^Authority=' <<< "$signature" || { echo "::error::$binary carries a signature by Apple"; exit 1; }
+          done
+          [[ -z "$(find . -name '*.mobileprovision')" ]] || { echo "::error::There is a provisioning profile in the package"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SkydiveiOS
+          path: SkydiveiOS.tipa
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: SkydiveiOS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" '/^## /{ split($2, title, "（"); wanted = title[1] "" == version ""; next } wanted' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md says nothing about $GITHUB_REF_NAME"; exit 1; }
+          printf '\n---\n\n下载 `SkydiveiOS.tipa`，用 TrollStore 安装。要求和步骤见 [README](%s#安装)。\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> notes.md
+          gh release create "$GITHUB_REF_NAME" SkydiveiOS.tipa --verify-tag --title "Skydive ${GITHUB_REF_NAME#v}" --notes-file notes.md

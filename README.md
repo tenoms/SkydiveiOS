@@ -167,6 +167,8 @@ cd SkydiveiOS
 
 得到 `SkydiveiOS.tipa`。第一次构建会从 LiveKit 的发布包里只取出 iPhone 用的那一份，约 5.6 MB；已经有的话，用 `WEBRTC_FRAMEWORK_PATH` 指定 `LiveKitWebRTC.framework`。
 
+GitHub 也会[自动构建](.github/workflows/build.yml)：代码推送到 `main` 时检查能否打包，推送 `v2.9.1` 这样的标签时发布到 Releases，说明取自 `CHANGELOG.md`。全程不需要 Apple ID、证书或描述文件，`ldid` 只负责写入权限。
+
 ### 不用真机也能改
 
 ```sh
