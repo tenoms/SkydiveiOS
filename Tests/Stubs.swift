@@ -4,17 +4,28 @@ import AVFoundation
 var events = [String]()
 
 enum HID {
-  enum Phase { case down, move, up }
   static let isAvailable = true
   static var onUserTouch: (() -> Void)?
-  static func touch(_ phase: Phase, _ place: CGPoint) { events.append("\(phase) " + String(format: "%.2f,%.2f", place.x, place.y)) }
+  private static var fingers = [CGPoint]()
+  private static func note(_ what: String) { events.append(what + fingers.map { String(format: " %.2f,%.2f", $0.x, $0.y) }.joined()) }
+  static func press(_ places: [CGPoint]) { fingers = places; note("down") }
+  static func slide(to places: [CGPoint], pace: [Double]) {
+    precondition(places.count == fingers.count && pace.last == 1 && zip(pace, pace.dropFirst()).allSatisfy { $0 <= $1 }, "\(pace)")
+    fingers = places
+    note("move")
+  }
+  static func lift() {
+    if !fingers.isEmpty { note("up") }
+    fingers = []
+  }
+  static func letGo() { lift() }
   static func key(_ usage: UInt32, down: Bool) { events.append(String(format: "key%@%02X", down ? "+" : "-", usage)) }
   static func watchUser(_ callback: (() -> Void)?) { onUserTouch = callback }
 }
 
 /// A phone with a single app.
 enum SpringBoard {
-  static func go(to place: Destination, on screen: PhoneScreen) { events.append(place.rawValue) }
+  static func go(to place: Destination) { events.append(place.rawValue) }
   static func open(_ app: String) { events.append("open \(app)") }
   static func app(named name: String) -> String? { name == "设置" ? "com.apple.Preferences" : nil }
 }

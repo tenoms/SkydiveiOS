@@ -29,6 +29,7 @@ import UIKit
     actions.onHand = { [weak overlay] in overlay?.follow($0, at: $1) }
     actions.onInterruption = { [weak self] in
       self?.session.speaker.stop()  // touching the screen also cuts the assistant short
+      self?.capture.look(in: 0, forChange: false)
       guard let self, !self.task.isEmpty else { return }
       self.show("已让你先操作", .systemOrange, for: 2)
       guard self.session.dive?.entries.last?.kind != .takeover else { return }
@@ -96,10 +97,10 @@ import UIKit
     peer.send(fields.merging(["type": type, "event_id": UUID().uuidString.lowercased()]) { $1 }.json)
   }
 
-  private func answer(_ id: String, _ outcome: PhoneActions.Outcome, held: [String] = []) {
+  private func answer(_ id: String, _ outcome: PhoneActions.Outcome) {
     var result = ["command_id": id, "status": outcome.rawValue]
     if outcome != .done { result["code"] = outcome == .stale ? "stale_context" : "invalid_command" }
-    send("computer.command.results", ["results": [result], "held_modifiers": held])
+    send("computer.command.results", ["results": [result], "held_modifiers": actions.held])
   }
 
   /// Shows the same status in the app and above other apps. A timed note gives way to the resting status.
@@ -281,7 +282,7 @@ import UIKit
     if opensApp, command.kind == "text" { command["type"] = "computer.open" }
     opensApp = command.key == "open_app"
     switch command.kind {
-    case _ where opensApp: answer(id, .done, held: actions.heldModifiers)
+    case _ where opensApp: answer(id, .done)
     case let kind where InkCanvas.commands.contains(kind):
       let text = command.text("text"), done = overlay?.ink.apply(command, id: id) ?? (session.speaksReplies && !text.isEmpty)
       if !text.isEmpty {
@@ -291,7 +292,7 @@ import UIKit
       } else if done {
         after(0.5) { [weak self] in self?.record(command) }  // once the drawing is on the screen too
       }
-      answer(id, done ? .done : .invalid, held: actions.heldModifiers)
+      answer(id, done ? .done : .invalid)
     case "confirm":
       // The assistant names what it is about to do, and where. It goes ahead by itself once it hears that the user agrees.
       let action = command.text("action"), question = action.isEmpty ? "确认继续执行此操作？" : "要让助手“\(action)”吗？"
@@ -305,16 +306,11 @@ import UIKit
       answer(id, .done)
       rest()
     default:
-      var held = [String]()
-      let name = command.text("type"), outcome = actions.execute(command, captured: captured) { [weak self] in
-        guard let self else { return }
-        self.capture.refresh()
-        self.answer(id, $0, held: $0 == .done ? held : self.actions.heldModifiers)
-      }
-      held = actions.heldModifiers
+      let name = command.text("type"), outcome = actions.execute(command, captured: captured) { [weak self] in self?.answer(id, $0) }
       if outcome == .done { record(command) }
       session.log(outcome == .stale ? "用户接手，已跳过 \(name)" : "动作 \(name) => \(outcome == .done ? "OK" : "SKIP")")
     }
+    capture.look(in: actions.remaining + 0.05, forChange: !["move", "hold", "sleep", "wait", "ink"].contains(command.kind))
   }
 
   /// Notes a step with the screen it was taken on. The strokes of one drawing count as a single step.

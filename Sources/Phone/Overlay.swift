@@ -19,6 +19,7 @@ import UIKit
     (window.windowLevel, window.isUserInteractionEnabled) = (.init(Self.level), false)
     window.rootViewController = UIViewController()
     [ink, finger, status].forEach(window.rootViewController!.view.addSubview)
+    [finger, status].forEach { Self.keepFromAssistant($0.layer) }
     window.isHidden = false
     Self.host?.registerWindow(withContextID: context, atLevel: Self.level)
   }
@@ -32,12 +33,16 @@ import UIKit
     ring.path = UIBezierPath(ovalIn: CGRect(x: -34, y: -34, width: 68, height: 68)).cgPath
     (ring.position, ring.fillColor, ring.strokeColor) = (place, UIColor.systemBlue.withAlphaComponent(0.2).cgColor, UIColor.systemBlue.cgColor)
     (ring.lineWidth, ring.opacity) = (2.5, 0)
+    Self.keepFromAssistant(ring)
     finger.superview?.layer.insertSublayer(ring, below: finger.layer)
     (grow.fromValue, grow.toValue, fade.fromValue, fade.toValue) = (0.4, 1, 1, 0)
     (both.animations, both.duration) = ([grow, fade], 0.42)
     ring.add(both, forKey: nil)
     after(0.5, ring.removeFromSuperlayer)
   }
+
+  /// Leaves a layer out of the pictures the assistant is sent. It would hide what lies below, and only the user has to see it.
+  private static func keepFromAssistant(_ layer: CALayer) { layer.setValue(2, forKey: "disableUpdateMask") }
 
   func hide() {
     status.reveal(false)

@@ -5,14 +5,14 @@ final class Peer: NSObject, LKRTCDataChannelDelegate {
   enum Event { case opened, closed, message(String) }
 
   var onEvent: (Event) -> Void = { _ in }  // on the main queue
-  let clock = FrameClock(), voice = PCMSource()
+  let clock: FrameClock, voice = PCMSource()
   private let factory: LKRTCPeerConnectionFactory, connection: LKRTCPeerConnection, channel: LKRTCDataChannel, video: LKRTCVideoSource
 
-  init(stun: String = "stun:stun.l.google.com:19302") throws {
+  init(_ clock: FrameClock = FrameClock()) throws {
+    self.clock = clock
     factory = LKRTCPeerConnectionFactory(encoderFactory: TimedEncoderFactory(clock), decoderFactory: LKRTCVideoDecoderFactoryH264(), audioDevice: voice)
     video = factory.videoSource(forScreenCast: true)
     let configuration = LKRTCConfiguration(), messages = LKRTCDataChannelConfiguration()
-    configuration.iceServers = [LKRTCIceServer(urlStrings: [stun])]
     (configuration.bundlePolicy, configuration.sdpSemantics) = (.maxBundle, .unifiedPlan)
     (messages.isNegotiated, messages.channelId) = (true, 0)
     let plain = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
@@ -25,7 +25,7 @@ final class Peer: NSObject, LKRTCDataChannelDelegate {
     channel.delegate = self
   }
 
-  /// An offer listing the network candidates found within 3.5 seconds.
+  /// An offer listing the addresses of this phone. No STUN server is asked for its public one: the service can be reached directly, and sees it by itself.
   func offer() async throws -> String {
     let offer = try await connection.offer(for: .init(mandatoryConstraints: ["OfferToReceiveAudio": "true", "OfferToReceiveVideo": "false"], optionalConstraints: nil))
     try await connection.setLocalDescription(offer)
@@ -35,7 +35,7 @@ final class Peer: NSObject, LKRTCDataChannelDelegate {
 
   func accept(_ answer: String) async throws {
     try await connection.setRemoteDescription(.init(type: .answer, sdp: answer))
-    connection.setBweMinBitrateBps(150_000, currentBitrateBps: 800_000, maxBitrateBps: 2_500_000)
+    connection.setBweMinBitrateBps(300_000, currentBitrateBps: 4_000_000, maxBitrateBps: 8_000_000)  // a new picture must not have to queue
   }
 
   func show(_ frame: CVPixelBuffer) {

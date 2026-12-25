@@ -12,7 +12,8 @@ final class ScreenCapture {
   var count: Int { queue.sync { sent } }
   /// The picture sent most recently.
   var latest: CVPixelBuffer? { queue.sync { last } }
-  private var send: (CVPixelBuffer) -> Void = { _ in }
+  private var send: (CVPixelBuffer) -> Void = { _ in }, pace = 0.25, seen: CVPixelBuffer?  // at the last look, sent or not
+  private var due: (change: TimeInterval, still: TimeInterval)?  // until when to wait for a new picture, and for it to stand still
   /// The app in front has turned the screen. Comes right before the first picture of the new shape.
   var onTurn: (PhoneScreen) -> Void = { _ in }
 
@@ -28,23 +29,46 @@ final class ScreenCapture {
 
   /// A still screen is resent once a second, so the assistant always has a recent frame to act on.
   func start(fps: Int, _ send: @escaping (CVPixelBuffer) -> Void) {
-    self.send = send
+    (self.send, pace) = (send, 1 / Double(fps))
     timer = DispatchSource.makeTimerSource(queue: queue)
-    timer?.schedule(deadline: .now(), repeating: 1 / Double(fps))
+    timer?.schedule(deadline: .now(), repeating: pace)
     timer?.setEventHandler { [weak self] in self?.update() }
     timer?.resume()
   }
 
   func stop() { timer?.cancel() }
 
-  /// Does not wait for the next frame to be due. The assistant can go on once it has seen what came of its last step.
-  func refresh() { queue.async { [weak self] in self?.update() } }
+  /// Shows the assistant nothing for so many seconds, as it would act on what is about to change. Then it gets the new picture as soon as that stands still,
+  /// or the old one if nothing comes of it: it waits for a picture that is newer than the last thing it did.
+  func look(in seconds: TimeInterval, forChange: Bool) {
+    queue.async { [self] in
+      let start = ProcessInfo.processInfo.systemUptime + seconds
+      due = (start + (forChange ? 0.5 : 0), start + 0.9)
+      timer?.schedule(deadline: .now() + seconds, repeating: pace)
+    }
+  }
 
   private func update() {
     let now = ProcessInfo.processInfo.systemUptime
-    guard timer?.isCancelled == false, let frame = frame(onlyIfChanged: now - lastSent <= 1) else { return }
-    (lastSent, sent, last) = (now, sent + 1, frame)
+    guard let frame = frame(onlyIfChanged: due == nil && now - lastSent <= 1) else { return }
+    let isNew = last.map { Self.difference($0, frame) > 0.0005 } ?? true, isStill = seen.map { Self.difference($0, frame) < 0.03 } ?? true
+    seen = frame
+    if let due {
+      if now < (isNew ? isStill ? 0 : due.still : due.change) { return timer!.schedule(deadline: .now() + 0.025, repeating: pace) }
+    } else if !isNew, now - lastSent <= 1 { return }
+    (due, lastSent, sent, last) = (nil, now, sent + 1, frame)
     send(frame)
+  }
+
+  /// How much of two pictures differs, from 0 to 1, judged by some five thousand spots.
+  private static func difference(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Double {
+    let size = CVPixelBufferGetDataSize(a)
+    guard size == CVPixelBufferGetDataSize(b), CVPixelBufferGetWidth(a) == CVPixelBufferGetWidth(b) else { return 1 }
+    for frame in [a, b] { CVPixelBufferLockBaseAddress(frame, .readOnly) }
+    defer { for frame in [a, b] { CVPixelBufferUnlockBaseAddress(frame, .readOnly) } }
+    let one = CVPixelBufferGetBaseAddress(a)!.assumingMemoryBound(to: UInt8.self), other = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self)
+    let spots = stride(from: 1, to: size, by: 4 * 61)  // greens
+    return Double(spots.reduce(0) { $0 + (abs(Int(one[$1]) - Int(other[$1])) > 12 ? 1 : 0) }) / Double(size / (4 * 61))
   }
 
   func frame(onlyIfChanged: Bool = false) -> CVPixelBuffer? {

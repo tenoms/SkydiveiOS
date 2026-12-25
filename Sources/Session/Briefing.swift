@@ -10,7 +10,7 @@ import UIKit
       "state_snapshot": ["version": 1, "revision": 0, "next_task_id": 1, "tasks": [Any](), "files": [Any]()] as Message,
       "computer": [
         "platform": "macos", "reasoning_effort": settings.reasoningEffort, "inspect": false,
-        "keyboard": ["keys": (1...20).map { "f\($0)" } + ["help"], "symbolic_hotkeys": settings.controlEnabled ? Destination.allCases.map(\.rawValue) + ["open_app"] : []],
+        "keyboard": ["keys": [String](), "symbolic_hotkeys": settings.controlEnabled ? hotkeys : []],
         "command_extensions": ["confirm", "hangup"], "previews": ["label_text"],
         "drawing": ["supported": ["canvas", "canvas.list", "ink", "annotations.clear"]],
         "timing": ["client_action_freshness": true, "client_monotonic": true, "sleep_mode": "relative"] as Message,
@@ -31,26 +31,34 @@ import UIKit
     return answer
   }
 
+  private static let hotkeys = Destination.allCases.map(\.rawValue) + ["open_app"] + Gesture.allCases.map(\.rawValue)
+
   /// What the assistant should know about this phone before it starts.
   private static func context(_ screen: PhoneScreen, _ settings: Session) -> String {
     let w = Int(screen.video.width), h = Int(screen.video.height)
     var context = """
-      iOS iPhone display (\(w)x\(h) video pixels, \(Int(screen.bounds.width))x\(Int(screen.bounds.height)) points). \
-      While an app is in landscape the video is \(h)x\(w) instead; coordinates always refer to the latest frame, and turning clears all marks. \
-      Mouse commands become finger touches: computer.click taps (count=2 double-taps, button=right long-presses); \
-      computer.drag presses the finger down at the pointer, computer.move slides it and computer.release lifts it; computer.scroll swipes. \
-      Use an explicit move before the first click, scroll or drag. computer.text pastes Unicode text into the focused field. \
-      Accessibility inspect is unavailable; rely on visual coordinates. \
+      This is not a Mac but an iPhone. The picture shows its whole display (\(w)x\(h) pixels; \(h)x\(w) while an app is in landscape, and turning clears all marks). \
+      There is no mouse, menu bar, Dock, window, right click or hover, only fingers. Accessibility inspect is unavailable; rely on the picture. \
       Annotate with ink: text1 for words, pen strokes for shapes. Close outlines by repeating the first point; a box needs only its four corners. \
       Use annotations.clear to remove all marks.
       """
     if settings.controlEnabled {
       context += """
-         Symbolic hotkeys belong to the phone itself. They act at once in any app, so never use a gesture or look for an icon instead: \(Destination.allCases.map(\.rawValue).joined(separator: ", ")). \
-        To open an app, use open_app and right after it computer.text with the name of the app, such as 微信. If that fails, look for the app with search.
+
+        How to use this phone:
+        - computer.click taps, with count=2 it double-taps, with button=right it touches and holds. Move there first.
+        - computer.scroll moves a list by exactly dy pixels and stops at once, however far it is. Look for a search field before scrolling through a long list.
+        - computer.drag puts the finger down, computer.move slides it, computer.release lifts it: for sliders, wheels and maps. With button=right the finger first holds, which picks up an icon or a row.
+        - computer.text puts any text into the field that has the cursor, so tap the field first. computer.press works there too: enter, backspace, cmd+a and the like.
+        - Hotkeys act at once in any app. Always prefer them to gestures of your own and to looking for an icon: \(Destination.allCases.map(\.rawValue).joined(separator: ", ")). \
+        back leaves a page, previous_app returns to the app before. swipe_left, swipe_right, swipe_up and swipe_down flick at the pointer: \
+        to turn pages, go to the next video or put away a sheet. zoom_in and zoom_out pinch at the pointer.
+        - To open an app, use open_app and right after it computer.text with its name. If that fails, look for it with search.
+        - You are shown the picture after each step once it stands still. If it still loads, wait a moment.
+
         """
       let speed = settings.fingerSpeed, seconds = String(format: "%.2f", speed.travel(300))
-      context += "\nFinger speed preset at session start: \(speed.rawValue). "
+      context += "Finger speed preset at session start: \(speed.rawValue). "
       context += speed == .fast ? "The finger reaches its targets immediately." : """
         Before it touches, the finger visibly travels to its target, which takes about \(seconds) s for 300 pixels and is included in the result. \
         For time-critical taps, move there first: a click where the finger already is lands at once.

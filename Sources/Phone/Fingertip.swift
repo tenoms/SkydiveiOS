@@ -33,7 +33,10 @@ final class Fingertip: UIView {
     case .presses:
       fade(to: 1, over: 0.05)
       shape(CGAffineTransform(scaleX: 0.78, y: 0.78), Self.pressing, over: 0.08)
-    case .slides: break
+    case .slides(let seconds):
+      let slide = CABasicAnimation(keyPath: "position")
+      (slide.fromValue, slide.duration, slide.timingFunction) = (start, seconds, .init(name: .easeInEaseOut))
+      layer.add(slide, forKey: "glide")
     case .lifts:
       shape(.identity, Self.resting, over: 0.25)
       after(0.6) { [weak self, turn] in if let self, self.turn == turn { self.fade(to: 0, over: 0.3) } }

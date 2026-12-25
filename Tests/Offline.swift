@@ -18,6 +18,7 @@ import UIKit
   }
 
   static func main() {
+    PhoneActions.board = .withUniqueName()  // the system would ask before it hands out what another app has copied
     annotations()
     actions()
     speeds()
@@ -86,9 +87,9 @@ import UIKit
     wait(phone.remaining + 0.1)
     precondition(recent() == ["key+E3", "key+19", "key-19", "key-E3", "key+28", "key-28"])
     run(["type": "computer.hold", "key": "cmd"])
-    precondition(phone.heldModifiers == ["cmd"])
+    precondition(phone.held == ["cmd"])
     run(["type": "computer.press", "character": "a"], release, ["type": "computer.press", "character": "7"])
-    precondition(phone.heldModifiers.isEmpty)
+    precondition(phone.held.isEmpty)
     wait(phone.remaining + 0.1)
     precondition(recent() == ["key+E3", "key+04", "key-04", "key-E3", "key+24", "key-24"])
     run(["type": "computer.press", "key": "volume_up"], ["type": "computer.press", "key": "lock"], expecting: .invalid)
@@ -100,8 +101,36 @@ import UIKit
     precondition(phone.execute(["type": "computer.hotkey", "name": "home_screen"], captured: start.timeIntervalSince1970) { _ in arrived = Date().timeIntervalSince(start) } == .done)
     run(["type": "computer.hotkey", "name": "mission_control"], ["type": "computer.open", "text": "设置 "], click)
     wait(phone.remaining + 0.1)
-    precondition(recent().dropFirst(2) == ["up 0.50,0.25", "home_screen", "app_switcher", "open com.apple.Preferences", "down 0.50,0.25", "up 0.50,0.25"] && abs(arrived - 0.65) < 0.05, "\(arrived)")
+    precondition(recent().dropFirst(2) == ["up 0.50,0.25", "home_screen", "app_switcher", "open com.apple.Preferences", "down 0.50,0.25", "up 0.50,0.25"] && abs(arrived - 0.42) < 0.05, "\(arrived)")
     run(["type": "computer.open", "text": "没有装"], ["type": "computer.hotkey", "name": "space_left"], expecting: .invalid)
+
+    // A list moves by just what was asked for, over the 12 pixels iOS ignores. What one stroke cannot do takes several.
+    func hotkey(_ name: String) -> Message { ["type": "computer.hotkey", "name": name] }
+    func played(_ cmds: Message...) -> [String] {
+      cmds.forEach { run($0) }
+      wait(phone.remaining + 0.1)
+      return recent()
+    }
+    precondition(played(["type": "computer.scroll", "x": 192, "y": 636, "dy": 412]) == ["down 0.50,0.75", "move 0.50,0.25", "up 0.50,0.25"])
+    let far = played(["type": "computer.scroll", "x": 192, "y": 424, "dy": -900]), ways = far.filter { $0.hasPrefix("move") }.compactMap { Double($0.suffix(4)) }.map { $0 - 0.5 }
+    precondition(ways.count == 3 && abs(ways.reduce(0, +) * 848 - 900 - 36) < 20, "\(far)")
+
+    // From the edges, along the bottom, and with two fingers. Sideways a list turns by a page.
+    precondition(played(hotkey("back"), hotkey("previous_app")) == ["down 0.00,0.50", "move 0.80,0.50", "up 0.80,0.50", "down 0.30,1.00", "move 0.80,1.00", "up 0.80,1.00"])
+    precondition(played(move(192, 212), ["type": "computer.scroll", "dx": 300, "dy": 0], hotkey("swipe_down")) == ["down 0.75,0.25", "move 0.15,0.25", "up 0.15,0.25", "down 0.50,0.25", "move 0.50,0.65", "up 0.50,0.65"])
+    precondition(played(move(192, 424), hotkey("zoom_in")) == ["down 0.55,0.47 0.45,0.53", "move 0.70,0.38 0.30,0.62", "up 0.70,0.38 0.30,0.62"])
+
+    // A text goes through the clipboard and leaves what the user had copied, even if they step in.
+    PhoneActions.board.string = "用户复制的内容"
+    _ = played(["type": "computer.text", "text": "你好"])
+    precondition(PhoneActions.board.string == "用户复制的内容")
+    run(["type": "computer.text", "text": "你好"])
+    wait(0.1)
+    precondition(PhoneActions.board.string == "你好")
+    HID.onUserTouch?()
+    precondition(PhoneActions.board.string == "用户复制的内容")
+    wait(0.1)
+    _ = recent()
 
     // When the user steps in, the finger lifts, the rest is dropped, and older commands are refused.
     let before = Date().timeIntervalSince1970
@@ -130,7 +159,7 @@ import UIKit
     func play(_ commands: Message..., at speed: Speed, interruptedAfter seconds: Double? = nil) -> (hands: [(hand: PhoneActions.Hand, at: Double)], outcome: PhoneActions.Outcome?) {
       let phone = PhoneActions(screen, enabled: true, speed: speed), start = Date()
       var hands = [(hand: PhoneActions.Hand, at: Double)](), outcome: PhoneActions.Outcome?
-      phone.onHand = { hand, _ in if hand != .slides { hands.append((hand, Date().timeIntervalSince(start))) } }
+      phone.onHand = { hand, _ in if case .slides = hand {} else { hands.append((hand, Date().timeIntervalSince(start))) } }
       commands.forEach { _ = phone.execute($0, captured: start.timeIntervalSince1970) { outcome = $0 } }
       if let seconds {
         wait(seconds)

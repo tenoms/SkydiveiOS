@@ -4,7 +4,7 @@ enum Destination: String, CaseIterable {
 
   /// Also takes the names it knows from the Mac.
   init?(named name: String) {
-    let others: [String: Self] = ["home": .home, "escape": .home, "esc": .home, "show_desktop": .home, "mission_control": .switcher, "spotlight": .search]
+    let others: [String: Self] = ["home": .home, "cmd+h": .home, "show_desktop": .home, "cmd+tab": .switcher, "mission_control": .switcher, "cmd+space": .search, "spotlight": .search]
     guard let place = Self(rawValue: name.lowercased()) ?? others[name.lowercased()] else { return nil }
     self = place
   }

@@ -92,7 +92,7 @@ extension Message {
     case "open": return ("打开\(text("text").trimmed)", "arrow.up.forward.app.fill", false)
     case "press", "hotkey", "symbolic_hotkey":
       let key = key ?? ""
-      if let place = Destination(named: key)?.deed { return (place.text, place.symbol, false) }
+      if let deed = Destination(named: key)?.deed ?? Gesture(rawValue: key)?.deed { return (deed.text, deed.symbol, false) }
       switch key.lowercased() {
       case "enter", "return": return ("按回车", "return", false)
       case "backspace", "delete": return ("删除", "delete.left.fill", false)
