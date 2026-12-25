@@ -88,6 +88,7 @@ final class ScreenCapture {
   init(_ screen: PhoneScreen) { size = screen.video }
   func start(fps: Int, _ send: @escaping (CVPixelBuffer) -> Void) {}
   func stop() {}
+  func refresh() {}
   func frame() -> CVPixelBuffer? { latest }
 
   var latest: CVPixelBuffer? {

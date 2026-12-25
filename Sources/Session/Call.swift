@@ -14,6 +14,7 @@ import UIKit
   }
   private var work: Task<Void, Never>?, note: Timer?, watch: Timer?
   private var accepted = false, checking = false, revision = 0  // checking: the service is looking into what we are doing
+  private var opensApp = false  // the name of the app comes next
   private var drafts = [String: Message](), taskID: Int?, task = "", health = Peer.Health(), strangers = Set<String>()
 
   init(_ session: Session, _ account: Account) throws {
@@ -253,6 +254,7 @@ import UIKit
     case let kind where step == "ready" && !kind.isEmpty && !checking && peer.clock.remembers(captured):
       run(command, id, captured: Double(captured) / 1000 - 2_208_988_800)
     case let kind:
+      opensApp = false
       overlay?.ink.discardDraft(id)
       if step == "ready", kind.isEmpty || !checking { answer(id, kind.isEmpty ? .invalid : .stale) }
     }
@@ -275,7 +277,11 @@ import UIKit
   }
 
   private func run(_ command: Message, _ id: String, captured: TimeInterval) {
+    var command = command
+    if opensApp, command.kind == "text" { command["type"] = "computer.open" }
+    opensApp = command.key == "open_app"
     switch command.kind {
+    case _ where opensApp: answer(id, .done, held: actions.heldModifiers)
     case let kind where InkCanvas.commands.contains(kind):
       let text = command.text("text"), done = overlay?.ink.apply(command, id: id) ?? (session.speaksReplies && !text.isEmpty)
       if !text.isEmpty {
@@ -302,6 +308,7 @@ import UIKit
       var held = [String]()
       let name = command.text("type"), outcome = actions.execute(command, captured: captured) { [weak self] in
         guard let self else { return }
+        self.capture.refresh()
         self.answer(id, $0, held: $0 == .done ? held : self.actions.heldModifiers)
       }
       held = actions.heldModifiers

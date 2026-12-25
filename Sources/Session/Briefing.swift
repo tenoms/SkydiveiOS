@@ -10,7 +10,7 @@ import UIKit
       "state_snapshot": ["version": 1, "revision": 0, "next_task_id": 1, "tasks": [Any](), "files": [Any]()] as Message,
       "computer": [
         "platform": "macos", "reasoning_effort": settings.reasoningEffort, "inspect": false,
-        "keyboard": ["keys": (1...20).map { "f\($0)" } + ["help"], "symbolic_hotkeys": settings.controlEnabled ? ["space_left", "space_right"] : []],
+        "keyboard": ["keys": (1...20).map { "f\($0)" } + ["help"], "symbolic_hotkeys": settings.controlEnabled ? Destination.allCases.map(\.rawValue) + ["open_app"] : []],
         "command_extensions": ["confirm", "hangup"], "previews": ["label_text"],
         "drawing": ["supported": ["canvas", "canvas.list", "ink", "annotations.clear"]],
         "timing": ["client_action_freshness": true, "client_monotonic": true, "sleep_mode": "relative"] as Message,
@@ -40,12 +40,15 @@ import UIKit
       Mouse commands become finger touches: computer.click taps (count=2 double-taps, button=right long-presses); \
       computer.drag presses the finger down at the pointer, computer.move slides it and computer.release lifts it; computer.scroll swipes. \
       Use an explicit move before the first click, scroll or drag. computer.text pastes Unicode text into the focused field. \
-      To return to the Home screen, drag from the middle of the bottom edge up to 45% of the height (in portrait from x=\(w / 2), y=\(h - 10) to y=\(Int(Double(h) * 0.45))). \
       Accessibility inspect is unavailable; rely on visual coordinates. \
       Annotate with ink: text1 for words, pen strokes for shapes. Close outlines by repeating the first point; a box needs only its four corners. \
       Use annotations.clear to remove all marks.
       """
     if settings.controlEnabled {
+      context += """
+         Symbolic hotkeys belong to the phone itself. They act at once in any app, so never use a gesture or look for an icon instead: \(Destination.allCases.map(\.rawValue).joined(separator: ", ")). \
+        To open an app, use open_app and right after it computer.text with the name of the app, such as 微信. If that fails, look for the app with search.
+        """
       let speed = settings.fingerSpeed, seconds = String(format: "%.2f", speed.travel(300))
       context += "\nFinger speed preset at session start: \(speed.rawValue). "
       context += speed == .fast ? "The finger reaches its targets immediately." : """

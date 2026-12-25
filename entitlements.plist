@@ -50,6 +50,10 @@
     <true/>
     <key>com.apple.frontboard.launchapplications</key>
     <true/>
+    <key>com.apple.accessibility.physicalinteraction.client</key>
+    <true/>
+    <key>com.apple.assistivetouch.daemon</key>
+    <true/>
     <key>com.apple.springboard.accessibility-window-hosting</key>
     <true/>
     <key>com.apple.springboard.system-component-layout-monitoring</key>

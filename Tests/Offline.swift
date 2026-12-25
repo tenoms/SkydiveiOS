@@ -93,6 +93,16 @@ import UIKit
     precondition(recent() == ["key+E3", "key+04", "key-04", "key-E3", "key+24", "key-24"])
     run(["type": "computer.press", "key": "volume_up"], ["type": "computer.press", "key": "lock"], expecting: .invalid)
 
+    // The phone goes elsewhere once the swipe before is over, and the next touch waits for the new picture.
+    let start = Date()
+    var arrived = 0.0
+    run(move(192, 636), drag, move(192, 212), release)
+    precondition(phone.execute(["type": "computer.hotkey", "name": "home_screen"], captured: start.timeIntervalSince1970) { _ in arrived = Date().timeIntervalSince(start) } == .done)
+    run(["type": "computer.hotkey", "name": "mission_control"], ["type": "computer.open", "text": "设置 "], click)
+    wait(phone.remaining + 0.1)
+    precondition(recent().dropFirst(2) == ["up 0.50,0.25", "home_screen", "app_switcher", "open com.apple.Preferences", "down 0.50,0.25", "up 0.50,0.25"] && abs(arrived - 0.65) < 0.05, "\(arrived)")
+    run(["type": "computer.open", "text": "没有装"], ["type": "computer.hotkey", "name": "space_left"], expecting: .invalid)
+
     // When the user steps in, the finger lifts, the rest is dropped, and older commands are refused.
     let before = Date().timeIntervalSince1970
     run(move(192, 636), drag, move(192, 212))
@@ -522,6 +532,14 @@ import UIKit
     precondition(session.call?.overlay?.ink.marks.count == 1 && results() == ["succeeded"])
     wait(0.6)  // a drawing is noted once it can be seen
 
+    // It opens an app with a hotkey and a name. Only the name that comes right after counts, any other text is typed.
+    let now = UInt64((Date().timeIntervalSince1970 + 2_208_988_800) * 1000), opening = #"{"type":"computer.hotkey","name":"open_app"}"#, name = #"{"type":"computer.text","text":"设置"}"#
+    func command(_ json: String, seen: UInt64 = now) -> String { #"{"op":"ready","command_id":"o","input_video_capture_ntp_ms":\#(seen),"command":\#(json)}"# }
+    receive(#"{"type":"computer.commands","updates":["# + [command(opening), command(name), command(opening), command(name, seen: 1), command(name)].joined(separator: ",") + "]}")
+    wait(1.2)
+    let seen = recent().filter { !$0.contains("command.results") }
+    precondition(seen.first == "open com.apple.Preferences" && seen.dropFirst().first == "key+E3", "\(seen)")
+
     // The assistant asks, and stops when it is refused.
     receive(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"c","input_video_capture_ntp_ms":2,"command":{"type":"computer.confirm","at":{"x":{"absolute":96},"y":{"absolute":424}},"ms":1500,"action":"删除"}}]}"#)
     precondition(session.question?.text == "要让助手“删除”吗？" && Pulse.felt == [.thump, .thump, .alarm])  // listening, done, asking
@@ -531,7 +549,8 @@ import UIKit
 
     // All of it can be read back afterwards, until it is deleted.
     let dive = session.dives[0]
-    precondition(dive.entries.map(\.kind) == [.request, .result, .step, .reply, .decision], "\(dive.entries)")
+    precondition(dive.entries.map(\.kind) == [.request, .result, .step, .step, .step, .reply, .decision], "\(dive.entries)")
+    precondition(dive.entries.filter { $0.kind == .step }.map(\.text) == ["画标注", "打开设置", "输入“设置”"])
     precondition(dive.title == "打开设置" && dive.outcome == "已打开设置" && Dive.all().first == dive)
     session.delete(dive)
     precondition(session.dives.first != dive && Dive.all().first != dive)

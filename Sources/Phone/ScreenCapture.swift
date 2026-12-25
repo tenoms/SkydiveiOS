@@ -12,6 +12,7 @@ final class ScreenCapture {
   var count: Int { queue.sync { sent } }
   /// The picture sent most recently.
   var latest: CVPixelBuffer? { queue.sync { last } }
+  private var send: (CVPixelBuffer) -> Void = { _ in }
   /// The app in front has turned the screen. Comes right before the first picture of the new shape.
   var onTurn: (PhoneScreen) -> Void = { _ in }
 
@@ -27,18 +28,24 @@ final class ScreenCapture {
 
   /// A still screen is resent once a second, so the assistant always has a recent frame to act on.
   func start(fps: Int, _ send: @escaping (CVPixelBuffer) -> Void) {
+    self.send = send
     timer = DispatchSource.makeTimerSource(queue: queue)
     timer?.schedule(deadline: .now(), repeating: 1 / Double(fps))
-    timer?.setEventHandler { [weak self] in
-      let now = ProcessInfo.processInfo.systemUptime
-      guard let self, let frame = self.frame(onlyIfChanged: now - self.lastSent <= 1) else { return }
-      (self.lastSent, self.sent, self.last) = (now, self.sent + 1, frame)
-      send(frame)
-    }
+    timer?.setEventHandler { [weak self] in self?.update() }
     timer?.resume()
   }
 
   func stop() { timer?.cancel() }
+
+  /// Does not wait for the next frame to be due. The assistant can go on once it has seen what came of its last step.
+  func refresh() { queue.async { [weak self] in self?.update() } }
+
+  private func update() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard timer?.isCancelled == false, let frame = frame(onlyIfChanged: now - lastSent <= 1) else { return }
+    (lastSent, sent, last) = (now, sent + 1, frame)
+    send(frame)
+  }
 
   func frame(onlyIfChanged: Bool = false) -> CVPixelBuffer? {
     let change = CARenderServerGetDirtyFrameCount(nil)

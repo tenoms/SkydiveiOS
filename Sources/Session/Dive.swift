@@ -89,11 +89,11 @@ extension Message {
       if abs(dx) > abs(dy) { return dx > 0 ? ("向右翻", "arrow.right", true) : ("向左翻", "arrow.left", true) }
       return dy > 0 ? ("向下翻", "arrow.down", true) : ("向上翻", "arrow.up", true)
     case "text": return ("输入“\(text("text"))”", "keyboard.fill", false)
+    case "open": return ("打开\(text("text").trimmed)", "arrow.up.forward.app.fill", false)
     case "press", "hotkey", "symbolic_hotkey":
-      let key = (self["key"] ?? self["character"] ?? self["name"]) as? String ?? ""
+      let key = key ?? ""
+      if let place = Destination(named: key)?.deed { return (place.text, place.symbol, false) }
       switch key.lowercased() {
-      case "home", "escape", "esc", "show_desktop": return ("回到桌面", "house.fill", false)
-      case "mission_control", "app_switcher": return ("打开多任务", "square.stack.fill", false)
       case "enter", "return": return ("按回车", "return", false)
       case "backspace", "delete": return ("删除", "delete.left.fill", false)
       default: return ("按 \(key)", "keyboard.fill", false)

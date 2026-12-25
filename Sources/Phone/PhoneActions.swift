@@ -114,7 +114,11 @@ import UIKit
       show(.hides)
       paste(command.text("text"))
     case "press", "hotkey", "symbolic_hotkey":
-      guard let name = (command["key"] ?? command["character"] ?? command["name"]) as? String, press(name) else { return .invalid }
+      guard let name = command.key else { return .invalid }
+      if let place = Destination(named: name) { leave(for: 0.4) { [screen] in SpringBoard.go(to: place, on: screen) } } else if !press(name) { return .invalid }
+    case "open":
+      guard let app = SpringBoard.app(named: command.text("text").trimmed) else { return .invalid }
+      leave(for: 0.65) { SpringBoard.open(app) }
     case "hold":
       guard let key = Self.modifiers[command.text("key").lowercased()] else { return .invalid }
       if held.contains(key) { break }
@@ -218,24 +222,22 @@ import UIKit
 
   /// A key name, a single character, or a combination such as "cmd+a".
   private func press(_ name: String) -> Bool {
-    switch name.lowercased() {
-    case "home", "escape", "esc", "show_desktop":
-      play(0.1, HID.pressHome)
-      pause = 0.2
-    case "mission_control", "app_switcher":
-      play(0.63) { [screen] in HID.openAppSwitcher(on: screen) }
-      pause = 0.07
-    default:
-      let parts = name.count == 1 ? [name] : name.split(separator: "+").map(String.init), last = parts.last ?? ""
-      var modifiers = parts.dropLast().compactMap { Self.modifiers[$0.lowercased()] }
-      guard modifiers.count + 1 == parts.count else { return false }
-      if let key = Self.keys[last.lowercased()] {
-        if last.count == 1, last != last.lowercased() { modifiers.append(Self.modifiers["shift"]!) }
-        stroke(key, with: modifiers.filter { !held.contains($0) })
-      } else if last.count == 1, modifiers.isEmpty, held.isEmpty {
-        paste(last)  // symbols without a key of their own ("!", "，") go in like any other text
-      } else { return false }
-    }
+    let parts = name.count == 1 ? [name] : name.split(separator: "+").map(String.init), last = parts.last ?? ""
+    var modifiers = parts.dropLast().compactMap { Self.modifiers[$0.lowercased()] }
+    guard modifiers.count + 1 == parts.count else { return false }
+    if let key = Self.keys[last.lowercased()] {
+      if last.count == 1, last != last.lowercased() { modifiers.append(Self.modifiers["shift"]!) }
+      stroke(key, with: modifiers.filter { !held.contains($0) })
+    } else if last.count == 1, modifiers.isEmpty, held.isEmpty {
+      paste(last)  // symbols without a key of their own ("!", "，") go in like any other text
+    } else { return false }
     return true
+  }
+
+  /// Goes somewhere else on the phone, which takes a while to be seen. One app fades into another more slowly than anything else.
+  private func leave(for seconds: TimeInterval, _ step: @escaping () -> Void) {
+    show(.hides)
+    play(0, step)
+    pause = seconds
   }
 }

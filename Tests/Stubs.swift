@@ -9,9 +9,14 @@ enum HID {
   static var onUserTouch: (() -> Void)?
   static func touch(_ phase: Phase, _ place: CGPoint) { events.append("\(phase) " + String(format: "%.2f,%.2f", place.x, place.y)) }
   static func key(_ usage: UInt32, down: Bool) { events.append(String(format: "key%@%02X", down ? "+" : "-", usage)) }
-  static func pressHome() { events.append("home") }
-  static func openAppSwitcher(on screen: PhoneScreen) { events.append("switcher") }
   static func watchUser(_ callback: (() -> Void)?) { onUserTouch = callback }
+}
+
+/// A phone with a single app.
+enum SpringBoard {
+  static func go(to place: Destination, on screen: PhoneScreen) { events.append(place.rawValue) }
+  static func open(_ app: String) { events.append("open \(app)") }
+  static func app(named name: String) -> String? { name == "设置" ? "com.apple.Preferences" : nil }
 }
 
 /// What the hand would have felt.

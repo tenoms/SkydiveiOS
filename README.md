@@ -25,7 +25,7 @@
 | `Sources/App` | 界面：`HomeView` 主页与记录列表，`LiveView` 进行中，`DiveView` 一次过程的对话与回放，`SettingsView` 设置，`Sky` 背景的天空（Metal）；另有 `Shortcuts`，快捷指令里的动作 |
 | `Widgets` | `Extension` 是小组件，账号、额度和天色用的是 `Sources` 里的同一份代码；`App` 是它所属的隐藏 App，装在 Skydive 里面，由 `Sources/App/Shelf` 登记和更新 |
 | `Sources/Session` | `Session` 是界面看到的状态；`Call` 是一次连接，处理服务端消息和指令；`Outpost` 让它在独立的进程里运行，`Line` 把那个进程和 App 连起来；`Service` 是两个 HTTPS 请求，`Briefing` 是开始通话时告诉助手的内容；`Dive` 是一次过程的完整记录；另有登录态 |
-| `Sources/Phone` | 手机操作：指令回放、HID 触控按键、抓屏、悬浮层与标注；通话状态在有灵动岛的手机上由 `Island` 显示，其他手机上是 `Pill`。`PrivateAPI.h` 声明用到的系统私有函数 |
+| `Sources/Phone` | 手机操作：指令回放、HID 触控按键、抓屏、悬浮层与标注；`SpringBoard` 让系统直接切换画面，`Destination` 是能去的地方；通话状态在有灵动岛的手机上由 `Island` 显示，其他手机上是 `Pill`。`PrivateAPI.h` 声明用到的系统私有函数 |
 | `Sources/Voice` | 麦克风、听觉（`Ear`：拉平音量、判断是否听到人声和回应）、播报、Siri 嗓音 |
 | `Sources/WebRTC` | 连接、带时间戳的 H.264 编码器、音频输入 |
 
@@ -45,7 +45,7 @@
 
 1. 将 `SkydiveiOS.tipa` 隔空投送到手机，**必须使用 TrollStore 安装**（普通侧载不会保留私有 entitlements）。
 2. 打开 **Skydive**，点云海上的玻璃球导入账号，粘贴或从文件导入 Mac 上 `~/.codex/auth.json` 的内容。
-3. 可先在 **「设置 → 诊断」** 里截取屏幕、回到桌面、打开多任务，确认权限生效。
+3. 可先在 **「设置 → 诊断」** 里截取屏幕、回到桌面、打开多任务或搜索，确认权限生效。
 4. 点云海上的玻璃球启动语音会话（iOS 端精简掉了文字任务输入框，但仍保留 `computer.text` 剪贴板粘贴能力供助手向其他 App 输入中文）；切回桌面或其他 App 后，灵动岛（没有岛的手机是顶部小胶囊）上的状态与屏幕标注仍会通过系统级托管窗口浮在最上层，助手可直接操作手机。
 5. 在多任务里划掉 Skydive，通话也不会断（可在设置中关闭）。
 6. 回到 **Skydive** 再点橙色按钮结束，或者直接让助手挂断。这次过程会出现在主页的 **「记录」** 里。
@@ -55,10 +55,33 @@
 - `CARenderServerRenderDisplay` + `IOSurface` + `Accelerate vImage` 前后台无感抓屏（缩放为 `CVPixelBuffer` 送入 WebRTC，连续编码稳定运行）
 - `LiveKitWebRTC` H.264 编码链路：配置 BWE 码率下限、远端 SDP 应用后再推帧，并内置编码停滞自动恢复（重启编码器并强制关键帧）
 - `IOHIDEventSystemClientDispatchEvent` 全局点击、双击、长按、滑动（`senderID = 0x8000000817319371`）与状态化指针动作（`move → click/drag → move → release`）
-- 物理按键（Home、多任务手势、回车/退格/Tab/空格；为避免误触 SOS，代码中不含锁屏和音量键）
+- 物理按键（Home、回车/退格/Tab/空格；为避免误触 SOS，代码中不含锁屏和音量键）
+- 直接让系统回到桌面、打开多任务、搜索、控制中心、通知中心或某个 App（做法和耗时见 2.7）
 - 中文文字输入（`UIPasteboard` + `HID ⌘V`）
 - 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
+
+## 2.7 的改动
+
+- **一步到位**：回到桌面、多任务、搜索、控制中心、通知中心和打开某个 App，都由系统直接完成，不再模拟手势，也不用翻找图标。用文字下达「打开时钟」，到时钟出现约 1.5 秒，其中大半是助手在想。
+- **耗时**（iPhone 14 Pro，从触发到画面到位）：以前回桌面要先等约 0.35 秒画面才开始动，因为系统在等第二下按键；多任务的手势要按住 0.62 秒。现在都在 0.1 秒内开始。
+
+  | 操作 | 画面到位 | 做法 |
+  |---|---|---|
+  | 回到桌面 | 0.35 秒 | 打开 `com.apple.springboard` |
+  | 多任务 | 0.35 秒 | `openAppSwitcher` |
+  | 搜索 | 0.15 秒 | `revealSpotlight` |
+  | 控制中心 | 0.45 秒 | `showControlCenter:` |
+  | 通知中心 | 0.35 秒 | `toggleNotificationCenter` |
+  | 打开 App | 0.35 到 0.7 秒 | 按名字找到后直接打开 |
+
+- **等画面到位才报告做完**：打开 App 是 0.65 秒，其余 0.4 秒。报告得太早，助手会照着切换到一半的画面点错地方。
+- **做法**：`AXSpringBoardServer` 是「辅助触控」用的系统接口，需要 `com.apple.accessibility.physicalinteraction.client` 和 `com.apple.assistivetouch.daemon`。
+- **从哪里都能回桌面**：SpringBoard 已经在最前面时，再打开它没有反应，所以在多任务里改用底边上划，在文件夹和 App 资源库里按主屏幕键，搜索先收起。通知中心盖着时系统拒绝打开任何 App，也先收起。
+- **打开 App**：助手发来 `open_app`，紧接着是 App 的名字。名字在手机上对照，已安装 App 的名单不会发给服务端；没找到会如实报告失败。
+- **服务端接受什么**：`symbolic_hotkeys` 里可以放自己起的名字，但只能是字母和下划线这样的标识符，带冒号会被拒绝（2026-12-25 实测）。不要叫 `home`，助手会当成键盘上的 Home 键。
+- **更早看到结果**：每一步做完立即补发一帧画面，不等下一次定时抓取。原来最多要多等 0.25 秒。
+- 去掉了 `space_left` 和 `space_right`：以前告诉助手可以用，其实没有实现。
 
 ## 2.6 的改动
 

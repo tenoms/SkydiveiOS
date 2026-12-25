@@ -9,6 +9,6 @@ Tools/widgets.sh $host iphonesimulator $target Tests/Service.swift
 Tools/bundle.sh $app iphonesimulator $target -import-objc-header Sources/Phone/PrivateAPI.h \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker Widgets/Extension/entitlements.plist \
     Sources/Support.swift Sources/App/*.swift~*/App.swift Sources/Session/*.swift~*/(Service|Briefing).swift Sources/Voice/{Ear,Loudness,Speaker}.swift \
-    Sources/Phone/{Fingertip,InkCanvas,Island,Mark,Overlay,PhoneActions,Pill}.swift Tests/{Stubs,Service,Preview}.swift
+    Sources/Phone/{Destination,Fingertip,InkCanvas,Island,Mark,Overlay,PhoneActions,Pill}.swift Tests/{Stubs,Service,Preview}.swift
 for bundle in $host $app; do xcrun simctl install "$device" $bundle; done
 xcrun simctl launch --terminate-running-process "$device" io.github.tenoms.skydive-ios -speaksReplies NO

@@ -92,8 +92,7 @@ private struct DiagnosticsView: View {
       Section("试一试") {
         Button("截取屏幕") { screen = ScreenCapture(PhoneScreen()).frame().flatMap { UIImage(frame: $0) } }
         if let screen { Image(uiImage: screen).resizable().scaledToFit().frame(maxHeight: 280) }
-        Button("回到桌面", action: HID.pressHome)
-        Button("打开多任务") { HID.openAppSwitcher(on: PhoneScreen()) }
+        ForEach(Destination.allCases, id: \.self) { place in Button(place.deed.text) { SpringBoard.go(to: place, on: PhoneScreen()) } }
       }
       Section("运行日志") {
         ForEach(Array(session.logs.enumerated()), id: \.offset) { Text($1).font(.caption.monospaced()).textSelection(.enabled) }

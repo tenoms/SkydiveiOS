@@ -114,7 +114,7 @@ import SwiftUI
   func toggle() {
     if isVisiting, let dive = now.dive, dive.start.timeIntervalSinceNow < -1 { return carryOut(.stop) }  // while it connects, but not when a finger taps twice
     Task {
-      do { try await visit { $0.active ? await $0.hangUp() : try await $0.ring() } } catch { Task.detached { openSkydive(inBackground: false) } }
+      do { try await visit { $0.active ? await $0.hangUp() : try await $0.ring() } } catch { Task.detached { openApp() } }
     }
   }
 

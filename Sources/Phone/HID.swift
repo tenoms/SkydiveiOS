@@ -39,12 +39,12 @@ enum HID {
     after(0.07) { key(0x40, down: false, page: 0x0C) }
   }
 
-  /// Swipes up from the bottom edge and rests there.
-  static func openAppSwitcher(on screen: PhoneScreen) {
+  /// Swipes up from the bottom edge and lets go, which leads from the app switcher to the Home Screen.
+  static func flickUp(on screen: PhoneScreen) {
     let place = { (height: Double) in screen.place(CGPoint(x: screen.middle.x, y: screen.video.height * height)) }
-    touch(.down, place(0.99))
-    for i in 1...16 { after(0.018 * Double(i)) { touch(.move, place(0.99 - 0.0225 * Double(i))) } }
-    after(0.62) { touch(.up, place(0.63)) }
+    touch(.down, place(0.997))
+    for i in 1...7 { after(0.008 * Double(i)) { touch(.move, place(0.997 - 0.057 * Double(i))) } }
+    after(0.06) { touch(.up, place(0.598)) }
   }
 
   /// Calls back whenever a real finger lands on the screen, until given nil.

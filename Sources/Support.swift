@@ -63,6 +63,8 @@ extension Message {
   /// What a command asks for: "click" for "computer.click".
   var kind: String { text("type").hasPrefix("computer.") ? String(text("type").dropFirst(9)) : "" }
   func text(_ key: String) -> String { self[key] as? String ?? "" }
+  /// The key or the hotkey a command presses.
+  var key: String? { (self["key"] ?? self["character"] ?? self["name"]) as? String }
   /// A finite number, sent either as a number or as text.
   func num(_ key: String) -> Double? {
     let value = (self[key] as? NSNumber)?.doubleValue ?? Double(text(key).trimmed)
@@ -89,10 +91,10 @@ enum OnAir {
 
 extension URL { static let start = URL(string: "skydive://start")! }
 
-/// Brings Skydive to the front, or has it do something where the user does not see it. Waits until that has happened.
-func openSkydive(_ url: URL? = nil, inBackground: Bool) {
-  _ = systemFunction("SBSLaunchApplicationWithIdentifierAndURLAndLaunchOptions", in: "SpringBoardServices", as: (@convention(c) (CFString, CFURL?, CFDictionary?, CFDictionary?, Bool) -> Int32).self)?(
-    "io.github.tenoms.skydive-ios" as CFString, url as CFURL?, nil, nil, inBackground)
+/// Brings an app to the front, by default Skydive, or has it do something where the user does not see it. Waits until that has happened. False if it is refused.
+@discardableResult func openApp(_ id: String = "io.github.tenoms.skydive-ios", url: URL? = nil, inBackground: Bool = false) -> Bool {
+  systemFunction("SBSLaunchApplicationWithIdentifierAndURLAndLaunchOptions", in: "SpringBoardServices", as: (@convention(c) (CFString, CFURL?, CFDictionary?, CFDictionary?, Bool) -> Int32).self)?(
+    id as CFString, url as CFURL?, nil, nil, inBackground) == 0
 }
 
 extension String { var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) } }
