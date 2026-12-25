@@ -18,11 +18,8 @@ import UIKit
     ]
     let body = (["session": session, "transport": ["type": "webrtc", "sdp": offer, "dcid": 0, "instant_connect": true] as Message] as Message).json
     guard body.count <= 64_000 else { throw issue("会话协商请求超出限制。") }
-    let status: Int, reply: Message?
-    do {
-      (status, reply) = try await load("https://chatgpt.com/realtime/sd", account, timeout: 25, post: body,
-                                       ["Content-Type": "application/json", "User-Agent": "Skydive/1.0 (macOS) SkydiveEvents/1"])
-    } catch { throw issue("连接失败：\(error.localizedDescription)") }
+    let (status, reply) = try await load("https://chatgpt.com/realtime/sd", account, post: body,
+                                         ["Content-Type": "application/json", "User-Agent": "Skydive/1.0 (macOS) SkydiveEvents/1"])
     guard status == 201 else {
       let notes = [401: "这个账号的登录已失效，请在「设置 → 账号」里更新。", 403: "这个账号没有 Skydive 权限。", 429: "这个账号的额度用完了。"]
       guard let note = notes[status] else { throw issue("连接失败 (HTTP \(status))。") }

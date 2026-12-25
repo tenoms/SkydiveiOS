@@ -39,7 +39,7 @@ struct CheckQuota: AppIntent {
 
   func perform() async throws -> some ReturnsValue<Int> & ProvidesDialog {
     guard let account = account ?? Accounts.load().current else { throw issue("请先导入账号。") }
-    guard let window = await Service.quota(account)?.tightest else { throw issue("没能查到 \(account.name) 的额度。") }
+    guard let window = try await Service.quota(account)?.tightest else { throw issue("没能查到 \(account.name) 的额度。") }
     return .result(value: Int((window.left * 100).rounded()), dialog: "\([window.text, window.reset].compactMap { $0 }.joined(separator: "，"))")
   }
 }

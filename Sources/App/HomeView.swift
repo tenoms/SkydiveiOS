@@ -96,9 +96,12 @@ struct HomeView: View {
         }
         Text(session.account == nil ? "先导入账号，\n就能开始" : "\(Date().greeting)，\n想让手机做什么？")
           .font(.system(size: 36, weight: .bold)).lineSpacing(4).padding(.top, 20)
-        if let warning = session.failure ?? (HID.isAvailable ? nil : "没有检测到 TrollStore 权限，助手能说话，但不能操作手机。") {
+        if let warning = session.failure ?? session.account.flatMap({ session.problems[$0.id] }) ?? (HID.isAvailable ? nil : "没有检测到 TrollStore 权限，助手能说话，但不能操作手机。") {
           Label(warning, systemImage: "exclamationmark.circle.fill").font(.subheadline).foregroundColor(.words).padding(14).pane(18).padding(.top, 18)
-            .onTapGesture { session.failure = nil }
+            .onTapGesture {
+              session.failure = nil
+              session.refreshQuotas()
+            }
         }
       }
       .arrives()

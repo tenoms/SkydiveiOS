@@ -8,6 +8,7 @@ import UIKit
 
   static let isHere = CommandLine.arguments.last == "call"
   let session = Session()
+  private let onEnd: () -> Void
   private var listener: NWListener?, line: Line?, told: Session.Now?, clock: Timer?
 
   /// Starts the process from the app. It needs a group of its own, as the system clears away the whole group of an app.
@@ -37,26 +38,28 @@ import UIKit
   }
 
   init(onEnd: @escaping () -> Void) {
-    session.start()
+    self.onEnd = onEnd
     listener = try? Line.listen { [weak self] connection in MainActor.assumeIsolated { self?.answer(connection) } }
-    after(6) { [weak self] in if let self, self.told == nil { onEnd() } }  // the app gave up on it, and a call that nobody can end must not go on
-    clock = .scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick(onEnd) } }
+    after(6) { [weak self] in if let self, self.clock == nil { onEnd() } }  // the app gave up on it
   }
 
-  /// The line is open while the app is in front, or sees to the call for a widget or a shortcut.
+  /// The line is open while the app is in front, or sees to the call for a widget or a shortcut. The call waits for it, so that the app always learns why one fails.
   private func answer(_ connection: NWConnection) {
     told = nil
     line = Line(connection, onMessage: { [weak self] in self?.session.carryOut($0) }, onEnd: { [weak self] in
       self?.line = nil
       self?.session.isAway = true
     })
+    guard clock == nil else { return }
+    session.start()
+    clock = .scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
   }
 
-  private func tick(_ onEnd: @escaping () -> Void) {
+  private func tick() {
     if !session.active, listener != nil {
       listener?.cancel()  // the next call may begin right away
       listener = nil
-      retire(onEnd)
+      retire()
     }
     guard let line, line.isFree else { return }
     line.send(Report(process: getpid(), now: session.now == told ? nil : session.now, sound: session.ear.sound))
@@ -64,5 +67,5 @@ import UIKit
   }
 
   /// Leaves once everything has been sent and said.
-  private func retire(_ onEnd: @escaping () -> Void) { after(1) { self.session.speaker.isSpeaking ? self.retire(onEnd) : onEnd() } }
+  private func retire() { after(1) { self.session.speaker.isSpeaking ? self.retire() : self.onEnd() } }
 }

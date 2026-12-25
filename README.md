@@ -60,6 +60,12 @@
 - 全局穿透悬浮标注层：系统级 `UIWindow` 子类 + `SBSAccessibilityWindowHostingController`（需 `com.apple.springboard.accessibility-window-hosting`），可在 SpringBoard 和其他 App 上方显示状态条、`computer.ink` 绘图与文字标注
 - `IOHIDEventSystemClientRegisterEventCallback` 被动用户触摸监听
 
+## 2.6 的改动
+
+- **能不能连上 OpenAI**：查额度时一并得知，访问的就是通话用的 `chatgpt.com`，不另设探测地址。连不上或登录失效时，主页和账号页写明原因，点一下重新检查；打开 App、网络变化（包括开关 VPN）时自动检查，没有轮询。额度保留上次查到的。
+- **不会一直等**：请求 10 秒没有数据或总共超过 20 秒就算失败；25 秒内没有连上助手，通话自行结束并写明原因。系统只给后台约 30 秒，小组件和快捷指令因此也来得及报告。
+- **失败的原因不会丢**：独立的通话进程等 App 连上它之后才开始，所以失败得再快，App 也能得知原因。
+
 ## 2.5 的改动
 
 安装或升级后先打开一次 Skydive：它会登记小组件，并把账号移到小组件也能读到的地方，「快捷指令」里才会列出动作。

@@ -234,6 +234,7 @@ import UIKit
     let app = Session(), outpost = Outpost { hasLeft = true }, call = outpost.session
     func receive(_ json: String) { Peer.current?.onEvent(.message(json)) }
     app.join()
+    wait(0.2)
     receive(#"{"type":"session.created"}"#)
     wait(0.4)
     precondition(app.active && app.ready && app.now == call.now && !call.isAway && app.call == nil, "\(app.now)")
@@ -270,6 +271,14 @@ import UIKit
     wait(1.2)
     precondition(!app.active && app.failure == nil && hasLeft, "\(app.now)")
     app.delete(app.dives[0])
+
+    // One that cannot even begin says why, and leaves.
+    hasLeft = false
+    let failing = Outpost { hasLeft = true }
+    failing.session.accounts = Accounts()
+    app.join()
+    wait(1.4)
+    precondition(!app.active && app.failure == "请先导入账号。" && hasLeft, "\(app.now)")
     try! before.save()
     Pulse.felt = []
   }

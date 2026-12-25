@@ -17,7 +17,9 @@ import SwiftUI
 
   @Published private(set) var now = Now()
   @Published var accounts = Accounts.load()
-  @Published private(set) var quotas = [Account.ID: Quota]()
+  @Published private(set) var quotas = Quota.known { didSet { Quota.known = quotas } }
+  @Published private(set) var problems = [Account.ID: String]()  // why the last look at an account failed
+  private var checks = [Task<Void, Never>]()
   @Published private(set) var dives = Dive.all()
   subscript<Value>(dynamicMember path: WritableKeyPath<Now, Value>) -> Value {
     get { now[keyPath: path] }
@@ -234,14 +236,20 @@ import SwiftUI
 
   private func keepAccounts() {
     now.failure = nil  // it was about the account as it was before
+    quotas = quotas.filter { known in accounts.all.contains { $0.id == known.key } }
     do { try accounts.save() } catch { now.failure = "账号没能存下来：\(error.localizedDescription)" }
     refreshQuotas()
   }
 
+  /// Takes the place of a look that is still going on. In a process of its own nobody would see what comes of it.
   func refreshQuotas() {
     Shelf.refresh()
-    for account in accounts.all where !account.isExpired {
-      Task { if let quota = await Service.quota(account) { quotas[account.id] = quota } }
+    checks.forEach { $0.cancel() }
+    problems = [:]
+    checks = accounts.all.filter { !$0.isExpired && !Outpost.isHere }.map { account in
+      Task {
+        do { if let quota = try await Service.quota(account) { quotas[account.id] = quota } } catch { if !Task.isCancelled { problems[account.id] = error.localizedDescription } }
+      }
     }
   }
 

@@ -18,9 +18,8 @@ private struct Moment: TimelineEntry {
   static func now() async -> Moment {
     var now = Moment()
     guard let account = now.account, !account.isExpired else { return now }
-    let known = UserDefaults.standard  // for when there is no connection
-    now.quota = await Service.quota(account)
-    if let quota = now.quota { known.set(try? JSONEncoder().encode(quota), forKey: account.id) } else { now.quota = known.data(forKey: account.id).flatMap { try? JSONDecoder().decode(Quota.self, from: $0) } }
+    if let quota = try? await Service.quota(account) { Quota.known[account.id] = quota }
+    now.quota = Quota.known[account.id]
     return now
   }
 }

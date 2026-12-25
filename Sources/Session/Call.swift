@@ -41,7 +41,7 @@ import UIKit
     peer.onEvent = { [weak self] event in
       switch event {
       case .opened: self?.show("数据通道已开", .systemYellow)
-      case .closed: self?.session.stop()
+      case .closed: self?.session.stop(error: self?.accepted == true ? nil : "OpenAI 断开了连接。")
       case .message(let text): self?.receive(Message(json: Data(text.utf8)) ?? [:])
       }
     }
@@ -67,6 +67,7 @@ import UIKit
 
   private func connect(_ account: Account) async throws {
     guard await Microphone.isAllowed() else { throw issue("麦克风未授权，请在设置中允许 Skydive 访问麦克风。") }
+    after(25) { [weak self] in if let self, !self.accepted, self.session.call === self { self.session.stop(error: "OpenAI 没有回应，请再试一次。") } }
     guard let offer = try? await peer.offer() else { throw issue("无法生成 WebRTC offer。") }
     try Task.checkCancellation()
     show("建立会话…", .systemYellow)

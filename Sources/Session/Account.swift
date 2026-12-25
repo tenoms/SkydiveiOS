@@ -73,6 +73,12 @@ struct Quota: Codable {
     guard let tightest = windows.min(by: { ($0.left, $1.renewal ?? .distantPast) < ($1.left, $0.renewal ?? .distantPast) }) else { return nil }
     self.tightest = tightest
   }
+
+  /// The last ones seen, for when there is no connection.
+  static var known: [Account.ID: Quota] {
+    get { UserDefaults.standard.data(forKey: "quotas").flatMap { try? JSONDecoder().decode([Account.ID: Quota].self, from: $0) } ?? [:] }
+    set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "quotas") }
+  }
 }
 
 /// The sign-ins on this phone, and which one is in use. Kept in the keychain, or in a file where the keychain is not available.

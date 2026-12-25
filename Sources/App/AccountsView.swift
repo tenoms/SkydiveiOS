@@ -54,7 +54,8 @@ struct AccountsView: View {
         AccountBadge(account: account, quota: session.quotas[account.id])
         VStack(alignment: .leading, spacing: 2) {
           Text(account.name).lineLimit(1).truncationMode(.middle)
-          Text(account.isExpired ? session.standing(of: account) : account.plan).font(.footnote).foregroundColor(account.isExpired ? .ripcord : .words.opacity(0.6))
+          let warning = account.isExpired ? session.standing(of: account) : session.problems[account.id]
+          Text(warning ?? account.plan).font(.footnote).foregroundColor(warning == nil ? .words.opacity(0.6) : .ripcord)
         }
         Spacer(minLength: 0)
         if account.id == session.account?.id { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundColor(.azure).accessibilityLabel("正在使用") }

@@ -1,8 +1,10 @@
+import Network
 import SwiftUI
 
 /// A UIKit app without scenes: only then can SpringBoard host the overlay above other apps.
 @main final class AppDelegate: UIResponder, UIApplicationDelegate {
   var window: UIWindow?
+  private let network = NWPathMonitor()
 
   static func main() {
     if Outpost.isHere { Outpost.run() }
@@ -14,6 +16,8 @@ import SwiftUI
     window = UIWindow(frame: UIScreen.main.bounds)
     window?.rootViewController = HomeController()
     window?.makeKeyAndVisible()
+    network.pathUpdateHandler = { _ in MainActor.assumeIsolated { if !Session.shared.isAway { Session.shared.refreshQuotas() } } }  // OpenAI may have come within reach, or out of it
+    network.start(queue: .main)
     return true
   }
 
